@@ -39,15 +39,20 @@ func validRevisionString(s string) (int64, bool) {
 }
 
 func grantAllowed(grants []Grant, platform bool, cap string, scope Scope) bool {
+	return platform || grantsAllow(grants, cap, scope)
+}
+
+func coversRoleCapabilities(grants []Grant, platform bool, role Role, scope Scope) bool {
 	if platform {
 		return true
 	}
-	for _, g := range grants {
-		if slices.Contains(g.Role.Capabilities, cap) && g.Scope.Contains(scope) {
-			return true
+	// Delegation cannot exceed the actor's current capabilities or scope.
+	for _, capability := range role.Capabilities {
+		if strings.HasPrefix(capability, "platform.") || !grantsAllow(grants, capability, scope) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 func hasCapabilityAnyScope(grants []Grant, platform bool, cap string) bool {
@@ -130,14 +135,8 @@ func (s Service) ListRoles(ctx context.Context, p account.Principal, f RoleFilte
 	}
 	var rows []Role
 	err = s.Repo.View(ctx, func(st Store) error {
-		if !platform {
-			effective, e := st.Effective(ctx, p.Key())
-			if e != nil {
-				return e
-			}
-			if !hasCapabilityAnyScope(effective.Grants, false, "platform.authorization.read") {
-				return ErrForbidden
-			}
+		if e := requireRoleRead(ctx, st, p, platform); e != nil {
+			return e
 		}
 		var e error
 		rows, e = st.ListRoles(ctx, RoleQuery{Keyword: f.Keyword, Capability: f.Capability, Before: before, Limit: f.Limit + 1})
@@ -323,13 +322,8 @@ func resolveAndAuthorizeTargets(ctx context.Context, st Store, caller account.Pr
 				role.CreatedAt = nil
 				roleCache[t.RoleID] = role
 			}
-			for _, cap := range role.Capabilities {
-				if strings.HasPrefix(cap, "platform.") && !platform {
-					return nil, ErrForbidden
-				}
-				if !platform && !grantAllowed(callerGrants, false, cap, t.Scope) {
-					return nil, ErrForbidden
-				}
+			if !coversRoleCapabilities(callerGrants, platform, role, t.Scope) {
+				return nil, ErrForbidden
 			}
 			resolved = append(resolved, Grant{Role: role, Scope: t.Scope})
 		}

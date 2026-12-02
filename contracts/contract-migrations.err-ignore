@@ -1,0 +1,3 @@
+PUT /api/v1/platform/eligibility/{school}/{action} removed the enum value `course_enrollment` of the request property `conditions/items/`
+in components/securitySchemes the component security scheme `session` api key name changed from `stuhelper_session` to `stuhelper_auth_session`
+in components/securitySchemes the component security scheme `applicationSession` api key name changed from `stuhelper_session` to `stuhelper_auth_session`

@@ -12,19 +12,32 @@
     ],
     "capability_requires": {},
     "scenario_tests": {
+      "MOD-09": [
+        "application/app_test.go#TestCapabilityEndpointRejectsIncompleteProbeAndRecovers"
+      ],
       "AE-SD-01": [
         "eligibility/preview_test.go#TestEligibilityPreflightBatchAndDegradedFacts"
       ],
       "PLAT-CONFIG-01": [
+        "postgres/integration_test.go#TestRuntimeCheckRequiresEligibilityWriteAndResetPrivileges",
         "transport/router_test.go#TestExplicitHeadRouteUsesItsOwnProtectedHandler",
+        "transport/router_test.go#TestUnknownAPIRouteAndMethodMismatchReturnJSONProblem",
         "postgres/migration_test.go#TestIncrementalMigrationPreservesExistingSchoolRevisions",
+        "postgres/migration_test.go#TestMigrationAddsBaselineRevisionToExistingRules",
         "postgres/integration_test.go#TestConfigurationConcurrencyReplayRollbackAndRetention",
         "postgres/integration_test.go#TestEligibilityActionWhitelistAndMalformedInputsNeverReturn503",
         "eligibility/admission_test.go#TestAdmissionFailsClosedWhenRulesUnwiredAndPreservesServedSchoolScope",
         "eligibility/httpapi/handler_test.go#TestEligibilityHTTPActionWhitelistValidationAndProtocolHeaders",
+        "eligibility/httpapi/handler_test.go#TestEligibilityPreflightHeadUsesGetAuthorizationAndReturnsNoBody",
+        "eligibility/httpapi/handler_test.go#TestEligibilityRouteFailureCodeSurvivesWrapping",
         "eligibility/preview_test.go#TestEligibilityPreflightBatchAndDegradedFacts",
+        "eligibility/preview_test.go#TestEligibilityPreflightWithoutRuleSourceFailsClosed",
         "eligibility/cache_test.go#TestRuleCacheExpiryInvalidationAndFailure",
         "eligibility/cache_test.go#TestRuleCacheDoesNotReinsertInvalidatedInFlightRead"
+      ],
+      "AE-02": [
+        "postgres/eligibility_matrix_test.go#TestInheritedEligibilityVersionTracksOnlyItsGlobalAction",
+        "postgres/eligibility_matrix_test.go#TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions"
       ],
       "PLAT-HISTORY-01": [
         "postgres/integration_test.go#TestInstallationFactsAreDurableMonotoneAndUnknownFailsClosed",
@@ -32,6 +45,7 @@
       ],
       "AO-01": [
         "admin/governance_limits_test.go#TestAdministratorGrantsSharePageLimitAndHonorCancellation",
+        "postgres/admin_governance_test.go#TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation",
         "postgres/admin_governance_test.go#TestAdminRoleListAndScopedAdministratorLookup",
         "postgres/admin_test.go#TestAdminAO01AO04ScopeAndSeparateCapabilities",
         "postgres/admin_test.go#TestAdminDelegationSelfEscalationAndImmediateRevocation"
@@ -45,7 +59,8 @@
         "postgres/admin_governance_test.go#TestAdminAO03AtomicAndBatchGrantChanges"
       ],
       "AO-04": [
-        "postgres/admin_test.go#TestAdminAO01AO04ScopeAndSeparateCapabilities"
+        "postgres/admin_test.go#TestAdminAO01AO04ScopeAndSeparateCapabilities",
+        "postgres/admin_platform_test.go#TestClosureAuditRequiresIndependentGlobalGrant"
       ],
       "AO-05": [
         "postgres/admin_platform_test.go#TestPlatformAdministratorAllCapabilitiesAndDelegation",
@@ -56,6 +71,8 @@
         "postgres/audit_test.go#TestAuditHTTPGeneratedClientPartialResponse"
       ],
       "PLAT-ADMIN-01": [
+        "admin/httpapi/handler_test.go#TestAdminRouteAndDependencyFailuresMatchContract",
+        "postgres/admin_governance_test.go#TestAdminRoleKeywordMatchesLiteralSymbols",
         "postgres/migration_test.go#TestResetInvalidRoleCapabilities",
         "admin/service_test.go#TestEffectiveDecouplesTargetIdentityFromViewAndAllowsRevokedTargetInspection",
         "admin/service_test.go#TestChangeLoadsDelegatorEffectiveGrantsOnceAndRejectsMalformedInputs",

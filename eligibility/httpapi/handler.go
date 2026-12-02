@@ -24,9 +24,8 @@ type Handler struct {
 	Service      e.Service
 	Authenticate func(*http.Request) (string, error)
 	Authorize    func(context.Context, string, string) error
-	// Admission or Admissions supplies runtime fact evaluation for GET /api/v1/platform/eligibility-check.
-	Admission  *e.Admission
-	Admissions map[string]e.Admission
+	// Admission evaluates facts for the served school.
+	Admission *e.Admission
 }
 
 // NewRoutes constructs transport.Route entries backed by account.Principal
@@ -68,13 +67,12 @@ func NewRoutes(service e.Service, authn transport.Authenticator, authz func(cont
 
 // Routes exports the configuration and preflight endpoints for application.New.
 func (h Handler) Routes() []transport.Route {
-	handler := transport.WithUnavailableCode(h, unavailableCode)
 	return []transport.Route{
-		{Method: "GET", Path: "/api/v1/platform/eligibility-check", Module: "platform", Capability: "platform.modules", Access: transport.Public, Handler: handler},
-		{Method: "GET", Path: "/api/v1/platform/eligibility/{school}", Module: "platform", Capability: "platform.modules", Access: transport.Public, Handler: handler},
-		{Method: "DELETE", Path: "/api/v1/platform/eligibility/{school}/{action}", Module: "platform", Capability: "platform.modules", Access: transport.Public, Handler: handler},
-		{Method: "GET", Path: "/api/v1/platform/eligibility/{school}/{action}", Module: "platform", Capability: "platform.modules", Access: transport.Public, Handler: handler},
-		{Method: "PUT", Path: "/api/v1/platform/eligibility/{school}/{action}", Module: "platform", Capability: "platform.modules", Access: transport.Public, Handler: handler},
+		{Method: "GET", Path: "/api/v1/platform/eligibility-check", Module: "platform", Capability: "platform.modules", Access: transport.Public, UnavailableCode: unavailableCode, Handler: h},
+		{Method: "GET", Path: "/api/v1/platform/eligibility/{school}", Module: "platform", Capability: "platform.modules", Access: transport.Public, UnavailableCode: unavailableCode, Handler: h},
+		{Method: "DELETE", Path: "/api/v1/platform/eligibility/{school}/{action}", Module: "platform", Capability: "platform.modules", Access: transport.Public, UnavailableCode: unavailableCode, Handler: h},
+		{Method: "GET", Path: "/api/v1/platform/eligibility/{school}/{action}", Module: "platform", Capability: "platform.modules", Access: transport.Public, UnavailableCode: unavailableCode, Handler: h},
+		{Method: "PUT", Path: "/api/v1/platform/eligibility/{school}/{action}", Module: "platform", Capability: "platform.modules", Access: transport.Public, UnavailableCode: unavailableCode, Handler: h},
 	}
 }
 
@@ -82,17 +80,6 @@ func (h Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/v1/platform/eligibility/{school}", h)
 	mux.Handle("/api/v1/platform/eligibility/{school}/{action}", h)
 	mux.Handle("GET /api/v1/platform/eligibility-check", h)
-}
-
-func (h Handler) resolveAdmission(school string) (e.Admission, bool) {
-	if h.Admissions != nil {
-		adm, ok := h.Admissions[school]
-		return adm, ok
-	}
-	if h.Admission != nil {
-		return *h.Admission, true
-	}
-	return e.Admission{}, false
 }
 
 func writeFailure(w http.ResponseWriter, r *http.Request, err error) {
@@ -126,8 +113,8 @@ func decodeIdempotentJSON(w http.ResponseWriter, r *http.Request, out any) error
 }
 
 func (h Handler) serveCheck(w http.ResponseWriter, r *http.Request, actor string) {
-	if r.Method != "GET" {
-		w.Header().Set("Allow", "GET")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
 		w.WriteHeader(405)
 		_ = json.NewEncoder(w).Encode(map[string]string{"code": "method_not_allowed", "request_id": transport.RequestID(r.Context())})
 		return
@@ -150,23 +137,17 @@ func (h Handler) serveCheck(w http.ResponseWriter, r *http.Request, actor string
 		return
 	}
 	actions := strings.Split(rawActions, ",")
-	adm, ok := h.resolveAdmission(school)
-	if !ok {
-		// Distinguish cross-school requests against a single configured school from unconfigured preflight.
-		if h.Admission != nil && h.Admission.School != "" && school != h.Admission.School {
-			writeFailure(w, r, e.ErrForbidden)
-			return
-		}
-		if len(h.Admissions) > 0 {
-			writeFailure(w, r, e.ErrForbidden)
-			return
-		}
+	if h.Admission == nil {
 		writeFailure(w, r, e.ErrUnavailable)
 		return
 	}
-	batch, err := adm.Preview(r.Context(), actor, school, actions)
+	batch, err := h.Admission.Preview(r.Context(), actor, school, actions)
 	if err != nil {
 		writeFailure(w, r, err)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(batch)

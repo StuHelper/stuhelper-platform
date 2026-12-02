@@ -1,7 +1,7 @@
 ---
 type: development
 status: InReview
-updated: 2026-11-22
+updated: 2026-12-02
 ---
 
 # 管理角色与操作记录
@@ -10,7 +10,7 @@ updated: 2026-11-22
 
 Platform 提供角色模板、不可变角色定义、学校／群／业务模块授权、有效授权查询与跨模块操作记录。模块各自保存原始审计，通过公开查询接口返回脱敏摘要。规则见[管理角色与配置操作规格](https://github.com/StuHelper/stuhelper/blob/develop/docs/spec/admin-operations.md)。
 
-管理接口以 `/api/v1/platform/admin` 为前缀。契约版本为 0.4.0，Go SDK 位于 `sdk/admin`，TypeScript 类型位于 `sdk/admin.gen.ts`。[管理操作 OpenAPI](https://github.com/StuHelper/stuhelper-platform/blob/develop/contracts/admin.openapi.json)
+管理接口以 `/api/v1/platform/admin` 为前缀。Go SDK 位于 `sdk/admin`，TypeScript 类型位于 `sdk/admin.gen.ts`。版本以 OpenAPI 的 `info.version` 为准。[管理操作 OpenAPI](../contracts/admin.openapi.json)
 
 ## 宿主与客户端接入
 
@@ -18,13 +18,13 @@ Platform 提供角色模板、不可变角色定义、学校／群／业务模�
 
 管理接口和所属业务 Service 从可信认证结果取得 `account.Principal`。业务 Service 将对象的真实学校、群和模块范围传入 `admin.Service.Evaluate`。服务端按当前规则检查每次操作，业务模块继续负责对象归属、资格和字段权限。
 
-StuHelper v0.1.31 的生产组合包含 Platform v0.2.1、Backend v0.1.46 与 Admin v0.1.11。Backend 注入当前会话与 Casdoor 账号身份，装配角色、授权和操作记录接口。已装配的业务模块通过所属查询接口接入汇总。[根仓发行](https://github.com/StuHelper/stuhelper/releases/tag/v0.1.31)
+Backend 注入当前会话与 Casdoor 账号身份，装配角色、授权和操作记录接口。已装配的业务模块通过各自的查询接口接入汇总。生产组合以 Ops 中登记的制品和槽位为准。[生产基线](https://github.com/StuHelper/stuhelper-ops/blob/develop/docs/development/production-baseline.md)
 
-Backend develop 使用当前会话、`content_school_id`、生效资格规则和本人事实装配 `GET /api/v1/platform/eligibility-check`。普通登录用户可预检所属站点学校的动作。匿名请求返回 401，跨校及账号被拒绝的请求返回 403。[Backend 宿主装配](https://github.com/StuHelper/stuhelper-backend/pull/164)
+Backend 使用当前会话、站点学校、生效规则和本人事实装配 `GET /api/v1/platform/eligibility-check`。登录用户可预检所属站点学校的动作。匿名请求返回 401，跨校及账号被拒绝的请求返回 403。
 
-预检逐项返回满足、缺失和暂不可用的条件。缺少课程上下文时，选课条件标为暂不可用。业务端仍按当前事实和目标检查每次实际操作。
+预检逐项返回满足、缺失和暂不可用的条件。缺少规则来源时返回 503。业务端按当前事实和目标对象检查每次实际操作。
 
-Admin 的角色管理页支持创建角色、查询有效授权、逐条授予与撤销，并标示平台管理员拥有全部能力。操作记录页支持来源、操作者、目标、动作与时间筛选，提示缺失模块。[Admin 访问控制页面](https://github.com/StuHelper/stuhelper-admin/tree/v0.1.11/apps/web-antd/src/features/access)
+Admin 的角色管理页支持创建角色、查询有效授权、逐条授予与撤销，并标示平台管理员拥有全部能力。操作记录页支持来源、操作者、目标、动作与时间筛选，提示缺失模块。[Admin 访问控制页面](https://github.com/StuHelper/stuhelper-admin/tree/develop/apps/web-antd/src/features/access)
 
 ## 角色与授权
 
@@ -42,9 +42,13 @@ Casdoor 目标组织的有效 `IsAdmin` 提供平台管理员身份。平台管�
 
 变更前检查当前权限和预期修订号，旧修订返回 409。授权、审计和幂等回执一并提交。相同操作者与幂等键重放相同请求时，服务复核权限后返回原结果。同键对应不同请求时返回 409。
 
-角色列表向具备任意范围 `platform.authorization.read` 的管理员分页返回角色定义。管理员反查只返回与查询条件和操作者范围相交的授权摘要。单页总计最多 1,000 个可见授权，超过上限时返回 400，可收窄范围或减少每页人数。
+角色列表和详情向具备任意范围 `platform.authorization.read` 的管理员返回角色定义。管理员反查只返回与查询条件和操作者范围相交的授权摘要。单页最多 1,000 个可见授权，超限时可收窄范围或减少每页人数。
 
 本人可查询自己的有效授权。查询他人需有相应范围的读取权限。服务先读取显式授权，释放数据库连接后再查询目标身份。被停用目标仍可由有权管理员查询显式授权，以便清理残留权限。
+
+有效授权响应给出查询范围是否可授予角色，以及每条授权是否可撤销。合并显示到相同范围的授权时，只有原范围与所示范围一致且满足委托规则的记录可撤销。写入时重新检查权限与修订号。
+
+注销审计使用独立的全站 `profiles.closure.audit.read` 权限。注销处理权限和通用操作记录查询权限分别控制各自的入口。
 
 `authorization_mode=platform_admin_all` 表示平台管理员拥有全部能力，`explicit_grants` 表示按响应中的显式授权判断展示。修订号只记录显式授权变动。授权求值每次调用当前身份适配器并读取所需授权，撤销提交后发起的请求读取新授权。
 
@@ -82,7 +86,7 @@ Backend 应将应参与但暂不可用的模块显式注册为缺失提供方。
 
 ## 验证记录
 
-独立 Platform v0.2.1 的 CI 通过生成、契约、边界、竞态测试和构建检查，数据库测试使用临时 PostgreSQL 集群。相关场景及实际函数以仓库根目录的 `module.yaml` 为准。[发布提交的 Platform 检查](https://github.com/StuHelper/stuhelper-platform/actions/runs/44614914173)
+Platform 检查生成一致性、契约、边界、竞态和构建。数据库测试使用临时 PostgreSQL 集群。场景和实际测试函数登记在 [module.yaml](../module.yaml)。
 
 | 场景 | 测试范围 |
 | --- | --- |
@@ -94,11 +98,10 @@ Backend 应将应参与但暂不可用的模块显式注册为缺失提供方。
 | PLAT-ADMIN-01 | 角色能力名迁移、身份查询、授权审计事务和数据库隔离 |
 | PLAT-CONFIG-01、PLAT-HISTORY-01、PLAT-PURCHASE-01 | 资格配置和缓存、用户动作预检、安装事实、独立购买规则 |
 
-Admin 的浏览器用例用模拟接口覆盖按学校授予和撤销、平台管理员标识与缺失模块提示。生产槽位、匿名验收和真实账号清单由 Ops 维护。[Admin 浏览器用例](https://github.com/StuHelper/stuhelper-admin/blob/v0.1.11/tests/e2e/access.spec.mjs)
+Admin 的浏览器用例用模拟接口覆盖按学校授予和撤销、平台管理员标识与缺失模块提示。生产槽位、匿名验收和真实账号清单由 Ops 维护。[Admin 浏览器用例](https://github.com/StuHelper/stuhelper-admin/blob/develop/tests/e2e/access.spec.mjs)
 
 ## 待完成与待验证
 
-- Admin v0.1.11 的角色页面尚未调用原子换角色和批量授权接口，内置模板仍显示响应中的默认名称。对应界面交付与翻译覆盖待验证。
-- Admin v0.1.11 的动作资格快照仍为 0.2.0，页面按学校和动作读取、提交规则。Platform 0.3.0 已提供学校矩阵、覆盖重置和预检接口。[Admin 资格契约来源](https://github.com/StuHelper/stuhelper-admin/blob/v0.1.11/contracts/platform-eligibility.source.json)
-- Backend v0.1.46 缺少预检依赖，已认证且参数有效的请求返回 503。生产组合的用户动作预检和学校覆盖重置待验收。
+- 原子替换角色和批量授权由管理 API 提供。Admin 客户端现有授权流程逐项操作。
+- 生产组合的用户动作预检和学校覆盖重置待验收。
 - 生产真实管理员授权、跨模块记录覆盖及部分结果展示待按上线验收清单核对。

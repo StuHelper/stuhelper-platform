@@ -237,14 +237,25 @@ type AdminEffective struct {
 	// AuthorizationMode platform_admin_all 表示被查询者是可信平台管理员，自动拥有任意能力及任意范围（含敏感能力）；explicit_grants 表示按 grants 显式授权。不得用 grants 是否为空判断平台管理员权限。
 	AuthorizationMode AdminEffectiveAuthorizationMode `json:"authorization_mode"`
 
-	// Grants 查询范围内的显式授权记录；平台管理员的全部能力由 authorization_mode 表示，不创建虚假角色授权。
-	Grants   []AdminGrant `json:"grants"`
-	Revision string       `json:"revision"`
-	Subject  string       `json:"subject"`
+	// CanGrant 请求人可为被查询账号在查询范围内授予角色。提交时服务端检查选中的角色及其每项能力。
+	CanGrant bool `json:"can_grant"`
+
+	// Grants 查询范围内的显式授权投影。同一角色的授权投影至相同范围时合并为一条。平台管理员的全部能力由 authorization_mode 表示。
+	Grants   []AdminEffectiveGrant `json:"grants"`
+	Revision string                `json:"revision"`
+	Subject  string                `json:"subject"`
 }
 
 // AdminEffectiveAuthorizationMode platform_admin_all 表示被查询者是可信平台管理员，自动拥有任意能力及任意范围（含敏感能力）；explicit_grants 表示按 grants 显式授权。不得用 grants 是否为空判断平台管理员权限。
 type AdminEffectiveAuthorizationMode string
+
+// AdminEffectiveGrant defines model for AdminEffectiveGrant.
+type AdminEffectiveGrant struct {
+	// CanRevoke 此范围与授权原范围一致，且请求人当前具备撤销该角色的权限。提交时服务端重新检查权限。
+	CanRevoke bool       `json:"can_revoke"`
+	Role      AdminRole  `json:"role"`
+	Scope     AdminScope `json:"scope"`
+}
 
 // AdminError defines model for AdminError.
 type AdminError struct {
@@ -388,6 +399,7 @@ type ListPlatformOperationsParams struct {
 
 // ListAdminRolesParams defines parameters for ListAdminRoles.
 type ListAdminRolesParams struct {
+	// Keyword 在角色 ID 和名称中匹配不区分大小写的字面子串。
 	Keyword    *string `form:"keyword,omitempty" json:"keyword,omitempty"`
 	Capability *string `form:"capability,omitempty" json:"capability,omitempty"`
 	Cursor     *string `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -575,7 +587,7 @@ type ClientInterface interface {
 
 	// GetAdminRole performs a GET /api/v1/platform/admin/roles/{role} (the `GetAdminRole` operationId) request.
 	//
-	// 读取不可变角色定义，需要全局 platform.authorization.read 能力。
+	// 读取不可变角色定义，需要任意授权范围的 platform.authorization.read 能力。
 	GetAdminRole(ctx context.Context, role string, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
@@ -816,7 +828,7 @@ func (c *Client) CreateAdminRole(ctx context.Context, params *CreateAdminRolePar
 
 // GetAdminRole performs a GET /api/v1/platform/admin/roles/{role} (the `GetAdminRole` operationId) request.
 //
-// 读取不可变角色定义，需要全局 platform.authorization.read 能力。
+// 读取不可变角色定义，需要任意授权范围的 platform.authorization.read 能力。
 func (c *Client) GetAdminRole(ctx context.Context, role string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAdminRoleRequest(c.Server, role)
 	if err != nil {
@@ -1804,7 +1816,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetAdminRoleWithResponse performs a GET /api/v1/platform/admin/roles/{role} (the `GetAdminRole` operationId) request.
 	//
-	// 读取不可变角色定义，需要全局 platform.authorization.read 能力。
+	// 读取不可变角色定义，需要任意授权范围的 platform.authorization.read 能力。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	GetAdminRoleWithResponse(ctx context.Context, role string, reqEditors ...RequestEditorFn) (*GetAdminRoleResponse, error)
@@ -2885,7 +2897,7 @@ func (c *ClientWithResponses) CreateAdminRoleWithResponse(ctx context.Context, p
 
 // GetAdminRoleWithResponse performs a GET /api/v1/platform/admin/roles/{role} (the `GetAdminRole` operationId) request.
 //
-// 读取不可变角色定义，需要全局 platform.authorization.read 能力。
+// 读取不可变角色定义，需要任意授权范围的 platform.authorization.read 能力。
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) GetAdminRoleWithResponse(ctx context.Context, role string, reqEditors ...RequestEditorFn) (*GetAdminRoleResponse, error) {

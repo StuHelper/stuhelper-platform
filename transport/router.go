@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,25 +48,15 @@ const (
 type Route struct {
 	Method, Path, Module, Capability string
 	Access                           Access
-	Resource                         func(*http.Request) Resource
-	Limiter                          *SourceLimiter
-	Source                           func(*http.Request) string
-	Handler                          http.Handler
+	// UnavailableCode overrides module_unavailable when the module cannot serve this route.
+	UnavailableCode string
+	Resource        func(*http.Request) Resource
+	Limiter         *SourceLimiter
+	Source          func(*http.Request) string
+	Handler         http.Handler
 }
 
-type unavailableHandler struct {
-	http.Handler
-	code string
-}
-
-// WithUnavailableCode preserves the handler's published 503 error code when
-// module readiness prevents the router from calling the handler.
-func WithUnavailableCode(handler http.Handler, code string) http.Handler {
-	if handler == nil || code == "" {
-		return handler
-	}
-	return unavailableHandler{Handler: handler, code: code}
-}
+var routeMethods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 
 type Error = gen.Problem
 type contextKey struct{}
@@ -139,17 +130,15 @@ func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, 
 		if route.Handler == nil || !strings.HasPrefix(route.Path, "/api/v1/") || strings.ContainsAny(route.Path, "?#") || !registry.Owns(route.Module, route.Capability) {
 			return nil, errors.New("invalid module HTTP route")
 		}
-		switch route.Method {
-		case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE":
-		default:
+		if !slices.Contains(routeMethods, route.Method) {
 			return nil, errors.New("invalid HTTP method")
 		}
 		if route.Access != Public && route.Access != Protected {
 			return nil, errors.New("route access must be explicit")
 		}
-		unavailableCode := "module_unavailable"
-		if h, ok := route.Handler.(unavailableHandler); ok {
-			unavailableCode = h.code
+		unavailableCode := route.UnavailableCode
+		if unavailableCode == "" {
+			unavailableCode = "module_unavailable"
 		}
 		mux.Handle(route.Method+" "+route.Path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if route.Limiter != nil && !route.Limiter.Allow(requestSource(r, route.Source)) {
@@ -252,7 +241,7 @@ func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, 
 		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			if _, pattern := mux.Handler(r); pattern == "" {
 				var allowed []string
-				for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+				for _, m := range routeMethods {
 					probe := *r
 					probe.Method = m
 					if _, p := mux.Handler(&probe); p != "" {

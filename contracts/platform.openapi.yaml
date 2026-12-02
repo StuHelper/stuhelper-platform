@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: StuHelper platform framework API
-  version: 0.2.0
+  version: 0.2.1
   description: Framework endpoints only. Capabilities describe availability, not user permissions.
 paths:
   /healthz:
@@ -37,7 +37,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Capabilities'
         '503':
-          $ref: '#/components/responses/Unavailable'
+          description: The Platform module is unavailable (module_unavailable), or the capability evaluation did not finish within the request budget (capabilities_unavailable).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/admin/modules:
     get:
       operationId: getModules
@@ -71,8 +75,8 @@ components:
     applicationSession:
       type: apiKey
       in: cookie
-      name: stuhelper_session
-      description: Future identity adapter contract. The framework does not issue or accept sessions yet.
+      name: stuhelper_auth_session
+      description: Application session established by the host authentication service.
   responses:
     Unavailable:
       description: Required module or identity/authorization adapter is unavailable
