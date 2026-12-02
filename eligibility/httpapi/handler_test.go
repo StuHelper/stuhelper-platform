@@ -2,12 +2,17 @@ package httpapi_test
 
 import (
 	"context"
-	e "github.com/StuHelper/stuhelper-platform/eligibility"
-	"github.com/StuHelper/stuhelper-platform/eligibility/httpapi"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	e "github.com/StuHelper/stuhelper-platform/eligibility"
+	"github.com/StuHelper/stuhelper-platform/eligibility/httpapi"
+	"github.com/StuHelper/stuhelper-platform/module"
+	"github.com/StuHelper/stuhelper-platform/transport"
 )
 
 func TestRuleConfigurationChecksCurrentSchoolPermission(t *testing.T) {
@@ -158,5 +163,64 @@ func TestEligibilityHTTPActionWhitelistValidationAndProtocolHeaders(t *testing.T
 	mux.ServeHTTP(w, httptest.NewRequest("PATCH", "/api/v1/platform/eligibility/buaa/content.enter", nil))
 	if w.Code != 405 || w.Header().Get("Allow") != "GET, HEAD, PUT, DELETE" || !strings.Contains(w.Body.String(), `"code"`) {
 		t.Fatalf("405 response mismatch: code=%d allow=%q body=%q", w.Code, w.Header().Get("Allow"), w.Body.String())
+	}
+}
+
+type preflightFacts struct{}
+
+func (preflightFacts) Facts(context.Context, string, string, []e.Condition) (map[e.Condition]e.Fact, error) {
+	return nil, nil
+}
+
+func TestEligibilityPreflightHeadUsesGetAuthorizationAndReturnsNoBody(t *testing.T) {
+	authenticated := true
+	h := httpapi.Handler{
+		Authenticate: func(*http.Request) (string, error) {
+			if !authenticated {
+				return "", httpapi.ErrUnauthenticated
+			}
+			return "member", nil
+		},
+		Admission: &e.Admission{School: "buaa", Rules: e.Defaults{}, Facts: preflightFacts{}},
+	}
+	mux := http.NewServeMux()
+	h.Register(mux)
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, "/api/v1/platform/eligibility-check?school=buaa&actions=content.enter", nil))
+		if w.Code != http.StatusOK || (method == http.MethodHead && w.Body.Len() != 0) {
+			t.Errorf("%s got %d with body %s", method, w.Code, w.Body.String())
+		}
+	}
+	authenticated = false
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodHead, "/api/v1/platform/eligibility-check?school=buaa&actions=content.enter", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("unauthenticated HEAD got %d", w.Code)
+	}
+}
+
+func TestEligibilityRouteFailureCodeSurvivesWrapping(t *testing.T) {
+	registry, err := module.New([]module.Definition{{Descriptor: module.Descriptor{
+		ID: "platform", Version: "development", API: 1, Capabilities: []string{"platform.modules"},
+	}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := (httpapi.Handler{}).Routes()
+	for i := range routes {
+		inner := routes[i].Handler
+		routes[i].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r)
+		})
+	}
+	handler, err := transport.NewHandler(registry, routes, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/platform/eligibility/buaa/content.enter", nil))
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"code":"unavailable"`) {
+		t.Fatalf("router returned %d: %s", w.Code, w.Body.String())
 	}
 }

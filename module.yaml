@@ -9,16 +9,22 @@ capabilities:
   - platform.modules
 capability_requires: {}
 scenario_tests:
+  MOD-09:
+    - application/app_test.go#TestCapabilityEndpointRejectsIncompleteProbeAndRecovers
   AE-SD-01:
     - eligibility/preview_test.go#TestEligibilityPreflightBatchAndDegradedFacts
   PLAT-CONFIG-01:
     - transport/router_test.go#TestExplicitHeadRouteUsesItsOwnProtectedHandler
+    - transport/router_test.go#TestUnknownAPIRouteAndMethodMismatchReturnJSONProblem
     - postgres/migration_test.go#TestIncrementalMigrationPreservesExistingSchoolRevisions
     - postgres/integration_test.go#TestConfigurationConcurrencyReplayRollbackAndRetention
     - postgres/integration_test.go#TestEligibilityActionWhitelistAndMalformedInputsNeverReturn503
     - eligibility/admission_test.go#TestAdmissionFailsClosedWhenRulesUnwiredAndPreservesServedSchoolScope
     - eligibility/httpapi/handler_test.go#TestEligibilityHTTPActionWhitelistValidationAndProtocolHeaders
+    - eligibility/httpapi/handler_test.go#TestEligibilityPreflightHeadUsesGetAuthorizationAndReturnsNoBody
+    - eligibility/httpapi/handler_test.go#TestEligibilityRouteFailureCodeSurvivesWrapping
     - eligibility/preview_test.go#TestEligibilityPreflightBatchAndDegradedFacts
+    - eligibility/preview_test.go#TestEligibilityPreflightWithoutRuleSourceFailsClosed
     - eligibility/cache_test.go#TestRuleCacheExpiryInvalidationAndFailure
     - eligibility/cache_test.go#TestRuleCacheDoesNotReinsertInvalidatedInFlightRead
   PLAT-HISTORY-01:

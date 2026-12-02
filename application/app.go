@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/StuHelper/stuhelper-platform/internal/api/gen"
 	"github.com/StuHelper/stuhelper-platform/internal/composition"
 	"github.com/StuHelper/stuhelper-platform/module"
 	"github.com/StuHelper/stuhelper-platform/transport"
@@ -70,11 +69,7 @@ func New(config Config, modules Modules) (*fx.App, error) {
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	routes := []transport.Route{
-		{Method: "GET", Path: "/api/v1/system/capabilities", Module: "platform", Capability: "platform.status", Access: transport.Public, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			defer cancel()
-			transport.JSON(w, 200, gen.Capabilities{ApiVersion: gen.N1, Capabilities: registry.Capabilities(ctx)})
-		})},
+		{Method: "GET", Path: "/api/v1/system/capabilities", Module: "platform", Capability: "platform.status", Access: transport.Public, Handler: transport.CapabilitiesHandler(registry)},
 		{Method: "GET", Path: "/api/v1/admin/modules", Module: "platform", Capability: "platform.modules", Access: transport.Protected, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			transport.JSON(w, 200, registry.StatusesContext(r.Context()))
 		})},
