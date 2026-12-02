@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "StuHelper platform administration",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "platform 管理授权与跨模块操作记录汇总。原始审计由各模块拥有；只返回脱敏摘要，不包含认证材料或交易载荷。"
   },
   "paths": {
@@ -107,6 +107,7 @@
             "name": "keyword",
             "in": "query",
             "required": false,
+            "description": "在角色 ID 和名称中匹配不区分大小写的字面子串。",
             "schema": {
               "type": "string",
               "minLength": 1,
@@ -306,7 +307,7 @@
     "/api/v1/platform/admin/roles/{role}": {
       "get": {
         "operationId": "getAdminRole",
-        "description": "读取不可变角色定义，需要全局 platform.authorization.read 能力。",
+        "description": "读取不可变角色定义，需要任意授权范围的 platform.authorization.read 能力。",
         "security": [
           {
             "session": []
@@ -1308,7 +1309,8 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "stuhelper_session"
+        "name": "stuhelper_auth_session",
+        "description": "由宿主身份服务建立的应用会话。"
       }
     },
     "schemas": {
@@ -1420,6 +1422,27 @@
           "scope"
         ]
       },
+      "AdminEffectiveGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/AdminRole"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/AdminScope"
+          },
+          "can_revoke": {
+            "type": "boolean",
+            "description": "此范围与授权原范围一致，且请求人当前具备撤销该角色的权限。提交时服务端重新检查权限。"
+          }
+        },
+        "required": [
+          "role",
+          "scope",
+          "can_revoke"
+        ]
+      },
       "AdminEffective": {
         "type": "object",
         "additionalProperties": false,
@@ -1434,9 +1457,13 @@
           "grants": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AdminGrant"
+              "$ref": "#/components/schemas/AdminEffectiveGrant"
             },
-            "description": "查询范围内的显式授权记录；平台管理员的全部能力由 authorization_mode 表示，不创建虚假角色授权。"
+            "description": "查询范围内的显式授权投影。同一角色的授权投影至相同范围时合并为一条。平台管理员的全部能力由 authorization_mode 表示。"
+          },
+          "can_grant": {
+            "type": "boolean",
+            "description": "请求人可为被查询账号在查询范围内授予角色。提交时服务端检查选中的角色及其每项能力。"
           },
           "authorization_mode": {
             "type": "string",
@@ -1451,6 +1478,7 @@
           "subject",
           "revision",
           "grants",
+          "can_grant",
           "authorization_mode"
         ]
       },

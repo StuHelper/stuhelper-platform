@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -15,6 +16,123 @@ import (
 	ah "github.com/StuHelper/stuhelper-platform/admin/httpapi"
 	sdk "github.com/StuHelper/stuhelper-platform/sdk/admin"
 )
+
+func TestAdminRoleKeywordMatchesLiteralSymbols(t *testing.T) {
+	s, _ := service(t)
+	for _, role := range []a.Role{
+		{ID: "literal", Name: "审核%组、课程_维护、北航\\资料 Case", Capabilities: []string{"reviews.moderate"}},
+		{ID: "ordinary", Name: "审核甲组、课程甲维护、北航资料", Capabilities: []string{"reviews.moderate"}},
+	} {
+		if _, err := s.CreateRole(ctx, boss, "create:"+role.ID, a.RoleInput{Role: role, Reason: "role keyword search"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, keyword := range []string{"%", "_", "\\", "审核%组", "课程_维护", "北航\\资料", "case"} {
+		t.Run(keyword, func(t *testing.T) {
+			page, err := s.ListRoles(t.Context(), boss, a.RoleFilter{Keyword: keyword})
+			if err != nil || len(page.Items) != 1 || page.Items[0].ID != "literal" {
+				t.Fatalf("keyword %q returned %+v, err %v", keyword, page, err)
+			}
+		})
+	}
+}
+
+func TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation(t *testing.T) {
+	s, _ := service(t)
+	target := account.Principal{Issuer: "urn:test", Subject: "scoped-target"}
+	reader := account.Principal{Issuer: "urn:test", Subject: "scoped-reader"}
+	school := a.Scope{School: "buaa", Group: "*", Module: "*"}
+	other := a.Scope{School: "other-u", Group: "*", Module: "*"}
+	for _, role := range []a.Role{
+		{ID: "reader", Name: "学校审计", Capabilities: []string{"platform.authorization.read"}},
+		{ID: "delegator", Name: "学校评价管理员", Capabilities: []string{"platform.authorization.read", "platform.authorization.manage", "reviews.moderate"}},
+		{ID: "reviews", Name: "评价审核", Capabilities: []string{"reviews.moderate"}},
+		{ID: "resources", Name: "资料维护", Capabilities: []string{"resources.manage"}},
+	} {
+		if _, err := s.CreateRole(ctx, boss, "create:"+role.ID, a.RoleInput{Role: role, Reason: "scoped grant fixture"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(t, s, reader, "reader", "0", school)
+	grant(t, s, delegate, "delegator", "0", school)
+	grant(t, s, target, "reviews", "0", a.Global)
+	grant(t, s, target, "reviews", "1", school)
+	grant(t, s, target, "resources", "2", school)
+	grant(t, s, target, "resources", "3", other)
+
+	caller := delegate
+	mux := http.NewServeMux()
+	ah.Handler{Service: s, Authenticate: func(*http.Request) (account.Principal, error) { return caller, nil }}.Register(mux)
+	type effectiveActions struct {
+		CanGrant *bool  `json:"can_grant"`
+		Revision string `json:"revision"`
+		Grants   []struct {
+			Role      a.Role  `json:"role"`
+			Scope     a.Scope `json:"scope"`
+			CanRevoke *bool   `json:"can_revoke"`
+		} `json:"grants"`
+	}
+	request := func(subject account.Principal, school string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/platform/admin/administrators/"+subject.Key()+"/effective?school="+school, nil))
+		return w
+	}
+	read := func(subject account.Principal) effectiveActions {
+		t.Helper()
+		w := request(subject, school.School)
+		var result effectiveActions
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.CanGrant == nil {
+			t.Fatalf("invalid effective actions response %d: %s", w.Code, w.Body.String())
+		}
+		return result
+	}
+	result := read(target)
+	if !*result.CanGrant || len(result.Grants) != 2 {
+		t.Fatalf("scoped delegator should see two distinct grants and an available grant action: %+v", result)
+	}
+	revocable := map[string]int{}
+	for _, g := range result.Grants {
+		if g.Scope != school || g.CanRevoke == nil {
+			t.Fatalf("unfiltered or incomplete grant: %+v", g)
+		}
+		if *g.CanRevoke {
+			revocable[g.Role.ID]++
+		}
+	}
+	if len(revocable) != 1 || revocable["reviews"] != 1 {
+		t.Fatalf("only the exact school review grant should be revocable: %v", revocable)
+	}
+	if w := request(target, other.School); w.Code != http.StatusForbidden {
+		t.Fatalf("another school returned %d: %s", w.Code, w.Body.String())
+	}
+	if own := read(delegate); *own.CanGrant {
+		t.Fatal("self grant was selectable")
+	}
+	if _, err := s.Change(t.Context(), delegate, target.Key(), "revoke-explicit", a.Mutation{
+		RoleID: "reviews", Scope: school, ExpectedRevision: result.Revision, Reason: "remove school grant",
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	remaining := read(target)
+	if remaining.Revision == result.Revision || len(remaining.Grants) != 2 {
+		t.Fatalf("revoke did not leave the inherited grant visible: %+v", remaining)
+	}
+	for _, g := range remaining.Grants {
+		if g.CanRevoke == nil || *g.CanRevoke {
+			t.Fatalf("remaining projected grants cannot be revoked by the delegator: %+v", g)
+		}
+	}
+	caller = reader
+	result = read(target)
+	if *result.CanGrant || len(result.Grants) != 2 {
+		t.Fatalf("read-only administrator should see grants without a grant action: %+v", result)
+	}
+	for _, g := range result.Grants {
+		if g.CanRevoke == nil || *g.CanRevoke {
+			t.Fatalf("read-only administrator may revoke grant: %+v", g)
+		}
+	}
+}
 
 func TestAdminRoleListAndScopedAdministratorLookup(t *testing.T) {
 	s, _ := service(t)
@@ -157,6 +275,25 @@ func TestAdminRoleListAndScopedAdministratorLookup(t *testing.T) {
 	if err != nil || rolesResp.JSON200 == nil || len(rolesResp.JSON200.Items) != 1 || rolesResp.JSON200.Items[0].Id != "mod_v2" {
 		t.Fatalf("unexpected SDK roles response: %+v, err=%v", rolesResp, err)
 	}
+	role, err := client.GetAdminRoleWithResponse(ctx, "mod_v2")
+	if err != nil || role.JSON200 == nil || role.JSON200.Id != "mod_v2" {
+		t.Errorf("scoped detail got %+v, err %v", role, err)
+	}
+	for _, path := range []string{"/api/v1/platform/admin/roles", "/api/v1/platform/admin/administrators"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || len(body) != 0 {
+			t.Errorf("HEAD %s got %d with body %s, err %v", path, resp.StatusCode, body, err)
+		}
+	}
 
 	// Revoke delegate's read grant; old pagination cursor immediately returns 403.
 	if _, err = s.Change(ctx, boss, delegate.Key(), "revoke-delegate-read", a.Mutation{
@@ -174,6 +311,10 @@ func TestAdminRoleListAndScopedAdministratorLookup(t *testing.T) {
 		_, err := s.ListAdministrators(ctx, delegate, a.AdministratorFilter{Scope: a.Global, Cursor: firstCursor, Limit: 2})
 		return err
 	}())
+	role, err = client.GetAdminRoleWithResponse(ctx, "mod_v2")
+	if err != nil || role.StatusCode() != http.StatusForbidden {
+		t.Fatalf("revoked reader detail got %+v, err %v", role, err)
+	}
 }
 
 func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/StuHelper/stuhelper-platform/account"
@@ -69,6 +68,20 @@ func allowed(ctx context.Context, st Store, p account.Principal, platform bool, 
 	return ErrForbidden
 }
 
+func requireRoleRead(ctx context.Context, st Store, p account.Principal, platform bool) error {
+	if platform {
+		return nil
+	}
+	effective, err := st.Effective(ctx, p.Key())
+	if err != nil {
+		return err
+	}
+	if hasCapabilityAnyScope(effective.Grants, false, "platform.authorization.read") {
+		return nil
+	}
+	return ErrForbidden
+}
+
 // Templates returns non-sensitive role suggestions after verifying the caller's live identity.
 func (s Service) Templates(ctx context.Context, p account.Principal) ([]Role, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -109,7 +122,7 @@ func (s Service) Role(ctx context.Context, p account.Principal, id string) (out 
 		return out, err
 	}
 	err = s.Repo.View(ctx, func(st Store) error {
-		if e := allowed(ctx, st, p, platform, "platform.authorization.read", Global); e != nil {
+		if e := requireRoleRead(ctx, st, p, platform); e != nil {
 			return e
 		}
 		var e error
@@ -118,7 +131,7 @@ func (s Service) Role(ctx context.Context, p account.Principal, id string) (out 
 	})
 	return
 }
-func (s Service) Effective(ctx context.Context, p account.Principal, subject string, scope Scope) (out Effective, err error) {
+func (s Service) Effective(ctx context.Context, p account.Principal, subject string, scope Scope) (out EffectiveAuthorization, err error) {
 	target, parseErr := account.Parse(subject)
 	if parseErr != nil || !scope.Valid() {
 		return out, ErrInvalid
@@ -129,12 +142,19 @@ func (s Service) Effective(ctx context.Context, p account.Principal, subject str
 	if err != nil {
 		return out, err
 	}
+	self := p.Key() == subject
+	var callerGrants []Grant
 	var all Effective
 	err = s.Repo.View(ctx, func(st Store) error {
-		if p.Key() != subject {
-			if e := allowed(ctx, st, p, platform, "platform.authorization.read", scope); e != nil {
+		if !self && !platform {
+			caller, e := st.Effective(ctx, p.Key())
+			if e != nil {
 				return e
 			}
+			if !grantsAllow(caller.Grants, "platform.authorization.read", scope) {
+				return ErrForbidden
+			}
+			callerGrants = caller.Grants
 		}
 		var e error
 		all, e = st.Effective(ctx, subject)
@@ -143,11 +163,14 @@ func (s Service) Effective(ctx context.Context, p account.Principal, subject str
 	if err != nil {
 		return out, err
 	}
+	if self {
+		callerGrants = all.Grants
+	}
 	// Query target identity only after the caller's read authorization passed and the
 	// database view transaction released its connection. A revoked or inactive target
 	// is not an active platform administrator, never a 401/403 against the caller.
 	targetPlatform := platform
-	if p.Key() != subject {
+	if !self {
 		targetPlatform, err = s.identity(ctx, target)
 		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrUnauthenticated) {
 			targetPlatform = false
@@ -157,18 +180,40 @@ func (s Service) Effective(ctx context.Context, p account.Principal, subject str
 			return out, err
 		}
 	}
-	out = Effective{Subject: subject, Revision: all.Revision, Grants: []Grant{}, AuthorizationMode: ExplicitGrants}
+	out = EffectiveAuthorization{
+		Subject: subject, Revision: all.Revision, Grants: []EffectiveGrant{}, AuthorizationMode: ExplicitGrants,
+		CanGrant: !self && grantAllowed(callerGrants, platform, "platform.authorization.manage", scope),
+	}
 	if targetPlatform {
 		out.AuthorizationMode = PlatformAdminAll
 	}
-	for _, g := range all.Grants {
-		if intersection, ok := g.Scope.Intersection(scope); ok {
-			g.Scope = intersection
-			out.Grants = append(out.Grants, g)
-		}
-	}
+	out.Grants = visibleGrants(all.Grants, callerGrants, platform, scope)
 	return out, nil
 }
+
+func visibleGrants(grants, callerGrants []Grant, platform bool, scope Scope) []EffectiveGrant {
+	rows := []EffectiveGrant{}
+	positions := map[GrantTarget]int{}
+	for _, grant := range grants {
+		intersection, ok := grant.Scope.Intersection(scope)
+		if !ok {
+			continue
+		}
+		canRevoke := intersection == grant.Scope &&
+			grantAllowed(callerGrants, platform, "platform.authorization.manage", grant.Scope) &&
+			coversRoleCapabilities(callerGrants, platform, grant.Role, grant.Scope)
+		target := GrantTarget{RoleID: grant.Role.ID, Scope: intersection}
+		if position, exists := positions[target]; exists {
+			rows[position].CanRevoke = rows[position].CanRevoke || canRevoke
+			continue
+		}
+		positions[target] = len(rows)
+		grant.Scope = intersection
+		rows = append(rows, EffectiveGrant{Grant: grant, CanRevoke: canRevoke})
+	}
+	return rows
+}
+
 func digest(v any) string {
 	b, _ := json.Marshal(v)
 	d := sha256.Sum256(b)
@@ -246,11 +291,8 @@ func (s Service) Change(ctx context.Context, p account.Principal, subject, key s
 		if e != nil {
 			return e
 		}
-		for _, cap := range role.Capabilities {
-			// Delegation cannot exceed the grantor's current capabilities or scope.
-			if !platform && (strings.HasPrefix(cap, "platform.") || !grantsAllow(caller.Grants, cap, in.Scope)) {
-				return ErrForbidden
-			}
+		if !coversRoleCapabilities(caller.Grants, platform, role, in.Scope) {
+			return ErrForbidden
 		}
 		at := s.now()
 		hash := digest([]any{subject, in, revoke})

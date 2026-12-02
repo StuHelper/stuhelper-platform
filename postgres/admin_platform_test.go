@@ -20,6 +20,30 @@ func (f platformIdentityFunc) PlatformAdmin(ctx context.Context, p account.Princ
 	return f(ctx, p)
 }
 
+func TestClosureAuditRequiresIndependentGlobalGrant(t *testing.T) {
+	s, _ := service(t)
+	const read = "profiles.closure.audit.read"
+	role(t, s, "closure-handler", "profiles.closure.process")
+	role(t, s, "platform-audit", "platform.audit.read")
+	role(t, s, "closure-auditor", read)
+	revision := grant(t, s, member, "closure-handler", "0", a.Global)
+	revision = grant(t, s, member, "platform-audit", revision, a.Global)
+	deny(t, s.Evaluate(t.Context(), member, read, a.Global))
+	revision = grant(t, s, member, "closure-auditor", revision, school)
+	deny(t, s.Evaluate(t.Context(), member, read, a.Global))
+	revision = grant(t, s, member, "closure-auditor", revision, a.Global)
+	if err := s.Evaluate(t.Context(), member, read, a.Global); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Change(t.Context(), boss, member.Key(), "revoke-closure-auditor", a.Mutation{
+		RoleID: "closure-auditor", Scope: a.Global, ExpectedRevision: revision, Reason: "audit assignment ended",
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deny(t, s.Evaluate(t.Context(), member, read, a.Global))
+}
+
 func TestPlatformAdministratorAllCapabilitiesAndDelegation(t *testing.T) {
 	s, repo := service(t)
 	scopes := []a.Scope{a.Global, school, {School: "other-school", Group: "other-group", Module: "billing"}}
