@@ -1,6 +1,6 @@
 module github.com/StuHelper/stuhelper-platform
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/felixge/httpsnoop v1.1.0
@@ -18,7 +18,7 @@ require (
 	go.uber.org/dig v1.19.0 // indirect
 	go.uber.org/multierr v1.10.0 // indirect
 	go.uber.org/zap v1.26.0 // indirect
-	golang.org/x/sync v0.19.0 // indirect
+	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.32.0 // indirect
+	golang.org/x/text v0.41.0 // indirect
 )

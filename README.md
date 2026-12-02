@@ -6,7 +6,7 @@ StuHelper 的公共 Go 框架，提供模块装配与可用性判断、HTTP 路�
 
 ## 本地运行与检查
 
-使用 Go 1.27.3、Node.js 24.22.1、pnpm 10.33.4 和 actionlint 1.7.12。完整检查还需要本机 PostgreSQL 工具。精确版本以仓库声明及[统一工具链清单](https://github.com/StuHelper/stuhelper/blob/develop/architecture/toolchains.yaml)为准。
+使用 Go 1.27.4、Node.js 24.22.1、pnpm 10.33.4 和 actionlint 1.7.12。完整检查还需要本机 PostgreSQL 工具。精确版本以仓库声明及[统一工具链清单](https://github.com/StuHelper/stuhelper/blob/develop/architecture/toolchains.yaml)为准。
 
 ```bash
 make setup
