@@ -14,6 +14,7 @@ scenario_tests:
   AE-SD-01:
     - eligibility/preview_test.go#TestEligibilityPreflightBatchAndDegradedFacts
   PLAT-CONFIG-01:
+    - postgres/integration_test.go#TestRuntimeCheckRequiresEligibilityWriteAndResetPrivileges
     - transport/router_test.go#TestExplicitHeadRouteUsesItsOwnProtectedHandler
     - transport/router_test.go#TestUnknownAPIRouteAndMethodMismatchReturnJSONProblem
     - postgres/migration_test.go#TestIncrementalMigrationPreservesExistingSchoolRevisions

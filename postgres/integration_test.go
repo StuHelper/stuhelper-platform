@@ -20,6 +20,35 @@ import (
 
 var ctx = context.Background()
 
+func TestRuntimeCheckRequiresEligibilityWriteAndResetPrivileges(t *testing.T) {
+	repo, owner := setup(t)
+	var role string
+	if err := repo.DB.QueryRow(`SELECT current_user`).Scan(&role); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct{ table, privilege string }{
+		{"eligibility_revisions", "SELECT"},
+		{"eligibility_revisions", "INSERT"},
+		{"eligibility_revisions", "UPDATE"},
+		{"eligibility_rules", "DELETE"},
+	} {
+		t.Run(check.table+"/"+check.privilege, func(t *testing.T) {
+			if _, err := owner.Exec(fmt.Sprintf("REVOKE %s ON platform.%s FROM %s", check.privilege, check.table, role)); err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.CheckRuntime(t.Context()); !errors.Is(err, e.ErrUnavailable) {
+				t.Errorf("runtime accepted missing privilege: %v", err)
+			}
+			if _, err := owner.Exec(fmt.Sprintf("GRANT %s ON platform.%s TO %s", check.privilege, check.table, role)); err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.CheckRuntime(t.Context()); err != nil {
+				t.Fatal("runtime refused restored privilege", err)
+			}
+		})
+	}
+}
+
 func setup(t *testing.T) (*p.Repository, *sql.DB) {
 	t.Helper()
 	dsn := os.Getenv("STUHELPER_PLATFORM_TEST_DSN")
