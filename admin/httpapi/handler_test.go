@@ -2,6 +2,9 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +14,10 @@ import (
 	"github.com/StuHelper/stuhelper-platform/account"
 	"github.com/StuHelper/stuhelper-platform/admin"
 	"github.com/StuHelper/stuhelper-platform/admin/httpapi"
+	"github.com/StuHelper/stuhelper-platform/module"
+	"github.com/StuHelper/stuhelper-platform/transport"
+	"go.uber.org/fx"
+	"go.uber.org/fx/fxtest"
 )
 
 type stubIdentity struct{}
@@ -49,6 +56,56 @@ type noopRepo struct{}
 
 func (noopRepo) View(_ context.Context, fn func(admin.Store) error) error  { return fn(noopStore{}) }
 func (noopRepo) Write(_ context.Context, fn func(admin.Store) error) error { return fn(noopStore{}) }
+
+func TestAdminRouteAndDependencyFailuresMatchContract(t *testing.T) {
+	for _, check := range []struct {
+		name    string
+		enabled []string
+	}{
+		{name: "router"},
+		{name: "repository", enabled: []string{"platform"}},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			registry, err := module.New([]module.Definition{{Descriptor: module.Descriptor{
+				ID: "platform", Version: "development", API: 1, Capabilities: []string{"platform.modules"},
+			}}}, check.enabled)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := fxtest.New(t, fx.Invoke(registry.RegisterLifecycle))
+			app.RequireStart()
+			t.Cleanup(app.RequireStop)
+			var entered bool
+			routes := (httpapi.Handler{
+				Service: admin.Service{Repo: noopRepo{}, Identity: stubIdentity{}},
+				Authenticate: func(*http.Request) (account.Principal, error) {
+					entered = true
+					return account.Principal{Issuer: "urn:test", Subject: "boss"}, nil
+				},
+			}).Routes()
+			for i := range routes {
+				routes[i].Handler = http.HandlerFunc(routes[i].Handler.ServeHTTP)
+			}
+			handler, err := transport.NewHandler(registry, routes, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/platform/admin/roles", nil))
+			var result struct {
+				Code      string `json:"code"`
+				RequestID string `json:"request_id"`
+			}
+			if w.Code != http.StatusServiceUnavailable || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
+				result.Code != "unavailable" || result.RequestID == "" || result.RequestID != w.Header().Get("X-Request-ID") {
+				t.Fatalf("failure does not match contract: %d %s", w.Code, w.Body.String())
+			}
+			if entered != (len(check.enabled) > 0) {
+				t.Fatalf("unexpected handler invocation: %t", entered)
+			}
+		})
+	}
+}
 
 func TestAdminHTTPHandlerValidationWithoutPostgres(t *testing.T) {
 	mux := http.NewServeMux()

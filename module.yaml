@@ -18,6 +18,7 @@ scenario_tests:
     - transport/router_test.go#TestExplicitHeadRouteUsesItsOwnProtectedHandler
     - transport/router_test.go#TestUnknownAPIRouteAndMethodMismatchReturnJSONProblem
     - postgres/migration_test.go#TestIncrementalMigrationPreservesExistingSchoolRevisions
+    - postgres/migration_test.go#TestMigrationAddsBaselineRevisionToExistingRules
     - postgres/integration_test.go#TestConfigurationConcurrencyReplayRollbackAndRetention
     - postgres/integration_test.go#TestEligibilityActionWhitelistAndMalformedInputsNeverReturn503
     - eligibility/admission_test.go#TestAdmissionFailsClosedWhenRulesUnwiredAndPreservesServedSchoolScope
@@ -28,11 +29,15 @@ scenario_tests:
     - eligibility/preview_test.go#TestEligibilityPreflightWithoutRuleSourceFailsClosed
     - eligibility/cache_test.go#TestRuleCacheExpiryInvalidationAndFailure
     - eligibility/cache_test.go#TestRuleCacheDoesNotReinsertInvalidatedInFlightRead
+  AE-02:
+    - postgres/eligibility_matrix_test.go#TestInheritedEligibilityVersionTracksOnlyItsGlobalAction
+    - postgres/eligibility_matrix_test.go#TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions
   PLAT-HISTORY-01:
     - postgres/integration_test.go#TestInstallationFactsAreDurableMonotoneAndUnknownFailsClosed
     - postgres/integration_test.go#TestRepositoryReadyCacheSingleflightRuntimePrivilegesAndDiagnostics
   AO-01:
     - admin/governance_limits_test.go#TestAdministratorGrantsSharePageLimitAndHonorCancellation
+    - postgres/admin_governance_test.go#TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation
     - postgres/admin_governance_test.go#TestAdminRoleListAndScopedAdministratorLookup
     - postgres/admin_test.go#TestAdminAO01AO04ScopeAndSeparateCapabilities
     - postgres/admin_test.go#TestAdminDelegationSelfEscalationAndImmediateRevocation
@@ -44,6 +49,7 @@ scenario_tests:
     - postgres/admin_governance_test.go#TestAdminAO03AtomicAndBatchGrantChanges
   AO-04:
     - postgres/admin_test.go#TestAdminAO01AO04ScopeAndSeparateCapabilities
+    - postgres/admin_platform_test.go#TestClosureAuditRequiresIndependentGlobalGrant
   AO-05:
     - postgres/admin_platform_test.go#TestPlatformAdministratorAllCapabilitiesAndDelegation
     - postgres/admin_platform_test.go#TestPlatformEffectiveModeUsesCurrentTargetIdentity
@@ -51,6 +57,8 @@ scenario_tests:
     - postgres/audit_test.go#TestAuditPartialResultsStayMarkedAndRejectBadProvider
     - postgres/audit_test.go#TestAuditHTTPGeneratedClientPartialResponse
   PLAT-ADMIN-01:
+    - admin/httpapi/handler_test.go#TestAdminRouteAndDependencyFailuresMatchContract
+    - postgres/admin_governance_test.go#TestAdminRoleKeywordMatchesLiteralSymbols
     - postgres/migration_test.go#TestResetInvalidRoleCapabilities
     - admin/service_test.go#TestEffectiveDecouplesTargetIdentityFromViewAndAllowsRevokedTargetInspection
     - admin/service_test.go#TestChangeLoadsDelegatorEffectiveGrantsOnceAndRejectsMalformedInputs
