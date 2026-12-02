@@ -115,7 +115,7 @@ func TestConfigurationConcurrencyReplayRollbackAndRetention(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			r, err := s.Set(ctx, "admin", "same", "school", "content.enter", in)
-			if err != nil || r.Version != "2" {
+			if err != nil || r.Version == in.ExpectedVersion || !reflect.DeepEqual(r.Conditions, []e.Condition{e.Phone}) {
 				t.Error(r, err)
 			}
 		})
@@ -131,16 +131,20 @@ func TestConfigurationConcurrencyReplayRollbackAndRetention(t *testing.T) {
 	if _, err = s.Set(ctx, "admin", "stale", "school", "content.enter", in); !errors.Is(err, e.ErrConflict) {
 		t.Fatal(err)
 	}
+	committed, err := s.Get(ctx, "school", "content.enter")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err = owner.Exec(`CREATE FUNCTION platform.fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$;CREATE TRIGGER fail BEFORE INSERT ON platform.audit FOR EACH ROW EXECUTE FUNCTION platform.fail_audit()`); err != nil {
 		t.Fatal(err)
 	}
-	in.ExpectedVersion = "2"
+	in.ExpectedVersion = committed.Version
 	if _, err = s.Set(ctx, "admin", "rollback", "school", "content.enter", in); !errors.Is(err, e.ErrUnavailable) {
 		t.Fatal(err)
 	}
-	rule, _ = s.Get(ctx, "school", "content.enter")
-	if rule.Version != "2" {
-		t.Fatal("partial commit", rule)
+	rule, err = s.Get(ctx, "school", "content.enter")
+	if err != nil || rule.Version != committed.Version {
+		t.Fatal("partial commit", rule, err)
 	}
 	if _, err = owner.Exec(`DROP TRIGGER fail ON platform.audit`); err != nil {
 		t.Fatal(err)
@@ -148,7 +152,8 @@ func TestConfigurationConcurrencyReplayRollbackAndRetention(t *testing.T) {
 	if _, err = owner.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) SELECT 'admin','test','school','{}',$1 FROM generate_series(1,600)`, now.AddDate(-2, 0, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Set(ctx, "admin", "above-cap", "school", "content.enter", in); err != nil {
+	committed, err = s.Set(ctx, "admin", "above-cap", "school", "content.enter", in)
+	if err != nil {
 		t.Fatal("audit volume blocked write", err)
 	}
 	n64, err := repo.Cleanup(ctx, now)
@@ -159,7 +164,7 @@ func TestConfigurationConcurrencyReplayRollbackAndRetention(t *testing.T) {
 		t.Fatal("live audit removed", n, err)
 	}
 	now = now.Add(25 * time.Hour)
-	in.ExpectedVersion = "3"
+	in.ExpectedVersion = committed.Version
 	if _, err = s.Set(ctx, "admin", "same", "school", "content.enter", in); err != nil {
 		t.Fatal("expired idempotency not released", err)
 	}
@@ -223,11 +228,12 @@ func TestPurchaseRulesGlobalAndSchoolOverrides(t *testing.T) {
 		return rule
 	}
 	for _, action := range []string{"resources.purchase", "membership.purchase"} {
-		rule := check("school", action, []e.Condition{e.Campus})
-		if _, err := s.Set(ctx, "admin", action+"-global", "*", action, e.Change{ExpectedVersion: rule.Version, Conditions: []e.Condition{e.Campus, e.Phone}}); err != nil {
+		check("school", action, []e.Condition{e.Campus})
+		baseline := check("*", action, []e.Condition{e.Campus})
+		if _, err := s.Set(ctx, "admin", action+"-global", "*", action, e.Change{ExpectedVersion: baseline.Version, Conditions: []e.Condition{e.Campus, e.Phone}}); err != nil {
 			t.Fatal(err)
 		}
-		rule = check("school", action, []e.Condition{e.Campus, e.Phone})
+		rule := check("school", action, []e.Condition{e.Campus, e.Phone})
 		if _, err := s.Set(ctx, "admin", action+"-school", "school", action, e.Change{ExpectedVersion: rule.Version, Conditions: []e.Condition{}}); err != nil {
 			t.Fatal(err)
 		}
@@ -342,8 +348,12 @@ func TestEligibilityActionWhitelistAndMalformedInputsNeverReturn503(t *testing.T
 	}
 
 	// Supported identity conditions on publish_course persists rule and audit atomically.
-	rule, err := s.Set(ctx, "admin", "ok-course", "buaa", "publish_course", e.Change{ExpectedVersion: "1", Conditions: []e.Condition{e.Campus, e.Phone}})
-	if err != nil || rule.Version != "2" || len(rule.SupportedConditions) != 4 {
+	initial, err := s.Get(ctx, "buaa", "publish_course")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := s.Set(ctx, "admin", "ok-course", "buaa", "publish_course", e.Change{ExpectedVersion: initial.Version, Conditions: []e.Condition{e.Campus, e.Phone}})
+	if err != nil || rule.Version == initial.Version || len(rule.SupportedConditions) != 4 {
 		t.Fatalf("publish_course Set failed: %+v, %v", rule, err)
 	}
 	if err := owner.QueryRow(`SELECT count(*) FROM platform.eligibility_rules WHERE school='buaa' AND action='publish_course'`).Scan(&count); err != nil || count != 1 {
