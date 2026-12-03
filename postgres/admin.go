@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	a "github.com/StuHelper/stuhelper-platform/admin"
@@ -132,11 +131,6 @@ func (s *adminStore) Role(ctx context.Context, id string) (out a.Role, err error
 	return
 }
 
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
-}
-
 func (s *adminStore) ListRoles(ctx context.Context, q a.RoleQuery) ([]a.Role, error) {
 	out := []a.Role{}
 	var beforeTime any
@@ -145,15 +139,11 @@ func (s *adminStore) ListRoles(ctx context.Context, q a.RoleQuery) ([]a.Role, er
 		beforeTime = q.Before.CreatedAt.UTC()
 		beforeID = q.Before.ID
 	}
-	pattern := ""
-	if q.Keyword != "" {
-		pattern = "%" + escapeLike(q.Keyword) + "%"
-	}
 	rows, err := s.tx.QueryContext(ctx, `SELECT definition,created_at FROM platform.admin_roles
- WHERE ($1='' OR id ILIKE $1 ESCAPE '\' OR (definition->>'name') ILIKE $1 ESCAPE '\')
+ WHERE ($1='' OR strpos(lower(id), lower($1)) > 0 OR strpos(lower(definition->>'name'), lower($1)) > 0)
  AND ($2='' OR (definition->'capabilities') @> to_jsonb($2::text))
  AND ($3::timestamptz IS NULL OR (created_at,id COLLATE "C") < ($3,$4::text COLLATE "C"))
- ORDER BY created_at DESC,id COLLATE "C" DESC LIMIT $5`, pattern, q.Capability, beforeTime, beforeID, q.Limit)
+ ORDER BY created_at DESC,id COLLATE "C" DESC LIMIT $5`, q.Keyword, q.Capability, beforeTime, beforeID, q.Limit)
 	if err != nil {
 		return out, adminError(err)
 	}

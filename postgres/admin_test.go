@@ -299,7 +299,12 @@ func TestPlatformOperationsScopeFiltersCursorAndRevocation(t *testing.T) {
 	_, err = s.Operations(ctx, delegate, f)
 	deny(t, err)
 	// Existing platform producers are queryable without cross-module database access.
-	if _, err = (e.Service{Repo: repo}).Set(ctx, boss.Key(), "eligibility", "school-a", "content.enter", e.Change{ExpectedVersion: "1", Conditions: []e.Condition{e.Phone}}); err != nil {
+	eligibility := e.Service{Repo: repo}
+	rule, err := eligibility.Get(ctx, "school-a", "content.enter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = eligibility.Set(ctx, boss.Key(), "eligibility", "school-a", "content.enter", e.Change{ExpectedVersion: rule.Version, Conditions: []e.Condition{e.Phone}}); err != nil {
 		t.Fatal(err)
 	}
 	if err = repo.ObserveInstalled(ctx, []string{"reviews"}); err != nil {

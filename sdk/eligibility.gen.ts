@@ -60,6 +60,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Rule: {
+            /** @description 不透明的动作规则版本。学校规则版本包含该动作的全站基准修订。 */
             version: string;
             conditions: ("content_access" | "campus_eligibility" | "phone_bound" | "identity_verified")[];
             source?: components["schemas"]["RuleSource"];
@@ -68,6 +69,7 @@ export interface components {
             supported_conditions?: ("content_access" | "campus_eligibility" | "phone_bound" | "identity_verified")[];
         };
         Change: {
+            /** @description 目标动作最近读取的 Rule.version。 */
             expected_version: string;
             /** @description 动作资格条件包括内容准入、校园资格、手机号和独立实名。各动作支持全站规则与学校覆盖。 */
             conditions: ("content_access" | "campus_eligibility" | "phone_bound" | "identity_verified")[];
@@ -91,11 +93,13 @@ export interface components {
         /** @enum {string} */
         RuleSource: "initial_default" | "global" | "school_override";
         Reset: {
+            /** @description 目标动作最近读取的 Rule.version。全站基准变化时重新读取。 */
             expected_version: string;
             reason: string;
         };
         SchoolConfiguration: {
             school: string;
+            /** @description 当前范围的修订。保存和重置使用 rules 中对应动作的 Rule.version。 */
             version: string;
             rules: {
                 [key: string]: components["schemas"]["Rule"];

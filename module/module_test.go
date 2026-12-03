@@ -120,8 +120,8 @@ func TestOptionalModuleAbsentAndRuntimeDependencyFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Stop(context.Background())
-	if got := r.Capabilities(context.Background()); !reflect.DeepEqual(got, []string{"catalog.read", "reviews.read"}) {
-		t.Fatal(got)
+	if got, err := r.Capabilities(context.Background()); err != nil || !reflect.DeepEqual(got, []string{"catalog.read", "reviews.read"}) {
+		t.Fatal(got, err)
 	}
 	mu.Lock()
 	available = false
@@ -129,8 +129,8 @@ func TestOptionalModuleAbsentAndRuntimeDependencyFailure(t *testing.T) {
 	if r.Available(context.Background(), "reviews") {
 		t.Fatal("required dependency outage did not block dependent")
 	}
-	if len(r.Capabilities(context.Background())) != 0 {
-		t.Fatal("unavailable capabilities leaked")
+	if got, err := r.Capabilities(context.Background()); err != nil || len(got) != 0 {
+		t.Fatalf("unavailable capabilities leaked: %v (%v)", got, err)
 	}
 	mu.Lock()
 	available = true
@@ -216,7 +216,10 @@ func TestReadinessProbesOncePerEvaluation(t *testing.T) {
 	for _, evaluate := range []func() bool{
 		func() bool { return r.Available(context.Background(), ids[count-1]) },
 		func() bool { return r.Healthy(context.Background()) },
-		func() bool { return len(r.Capabilities(context.Background())) == count },
+		func() bool {
+			capabilities, err := r.Capabilities(context.Background())
+			return err == nil && len(capabilities) == count
+		},
 	} {
 		clear(probes)
 		if !evaluate() {
@@ -229,8 +232,8 @@ func TestReadinessProbesOncePerEvaluation(t *testing.T) {
 		}
 	}
 	available = false
-	if got := r.Capabilities(context.Background()); len(got) != 0 {
-		t.Fatalf("stale readiness cache: %v", got)
+	if got, err := r.Capabilities(context.Background()); err != nil || len(got) != 0 {
+		t.Fatalf("stale readiness cache: %v (%v)", got, err)
 	}
 	available = true
 	if !r.Healthy(context.Background()) {

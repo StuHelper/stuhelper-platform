@@ -1,12 +1,12 @@
 # StuHelper Platform
 
-<!-- updated: 2026-11-21 -->
+<!-- updated: 2026-12-02 -->
 
 StuHelper 的公共 Go 框架，提供模块装配与可用性判断、HTTP 路由、动作资格、安装历史、管理员授权和操作记录汇总。产品入口由 stuhelper-backend 装配，业务模块与身份提供方通过公开接口接入。
 
 ## 本地运行与检查
 
-使用 Go 1.27.3、Node.js 24.22.1、pnpm 10.33.4 和 actionlint 1.7.12。完整检查还需要本机 PostgreSQL 工具。精确版本以仓库声明及[统一工具链清单](https://github.com/StuHelper/stuhelper/blob/develop/architecture/toolchains.yaml)为准。
+使用 Go 1.27.4、Node.js 24.22.1、pnpm 10.33.4 和 actionlint 1.7.12。完整检查还需要本机 PostgreSQL 工具。精确版本以仓库声明及[统一工具链清单](https://github.com/StuHelper/stuhelper/blob/develop/architecture/toolchains.yaml)为准。
 
 ```bash
 make setup
@@ -15,7 +15,7 @@ make run
 
 `make run` 启动 `examples/server`。监听地址默认 `127.0.0.1:8080`，可用 `STUHELPER_LISTEN` 配置。启用模块通过 `STUHELPER_MODULES` 指定，公开示例默认只有 `platform`。配置未知模块会导致启动失败。
 
-`/healthz` 检查进程存活，`/readyz` 检查显式标为关键的模块及其必需依赖，`/api/v1/system/capabilities` 返回可用能力。能力列表供客户端判断功能可用性。访问权限在服务端逐次检查。
+`/healthz` 检查进程存活，`/readyz` 检查关键模块及其必需依赖，`/api/v1/system/capabilities` 返回本轮完整的可用能力列表。探测超过时限时返回 503 `capabilities_unavailable`。服务端逐次检查访问权限。
 
 公开示例未注入身份和授权适配器，访问受保护的 `/api/v1/admin/modules` 返回 503 `identity_unavailable`。已接入身份时，通用路由分别返回 401 `authentication_required`、403 `permission_denied` 或 503 依赖故障。
 
@@ -61,7 +61,9 @@ make check-generated
 
 `eligibility` 以已验证的登录账号和调用方提供的业务事实求值。资料购买和会员购买分别配置，默认都要求校园资格，调整购买条件时下载规则和已有权益各自按原规则处理。发布课程评价的初始条件为校园资格和手机号。动作资格预检不会查询个人选课。
 
-资格配置来源依次为学校覆盖、全站配置和初始默认值。规则缓存最多 4,096 项，有效期最长 5 秒。当前进程写入或重置后会使缓存失效，读取失败时返回错误。
+资格配置来源依次为学校覆盖、全站配置和初始默认值。学校动作的规则版本同时记录本校修订和该动作的全站基准修订。保存覆盖或恢复继承须提交当前动作版本，过期版本返回 409。
+
+规则缓存最多 4,096 项，有效期最长 5 秒。当前进程写入或重置后会使缓存失效，读取失败时返回错误。
 
 安装事实独立于模块启停。经核实从未安装的模块可初始化为从未安装，安装事实只向已安装状态推进。每次都从数据库读取，记录缺失或读取失败时按未知处理。
 

@@ -46,7 +46,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description 读取不可变角色定义，需要全局 platform.authorization.read 能力。 */
+        /** @description 读取不可变角色定义，需要任意授权范围的 platform.authorization.read 能力。 */
         get: operations["getAdminRole"];
         put?: never;
         post?: never;
@@ -191,11 +191,19 @@ export interface components {
             role: components["schemas"]["AdminRole"];
             scope: components["schemas"]["AdminScope"];
         };
+        AdminEffectiveGrant: {
+            role: components["schemas"]["AdminRole"];
+            scope: components["schemas"]["AdminScope"];
+            /** @description 此范围与授权原范围一致，且请求人当前具备撤销该角色的权限。提交时服务端重新检查权限。 */
+            can_revoke: boolean;
+        };
         AdminEffective: {
             subject: string;
             revision: string;
-            /** @description 查询范围内的显式授权记录；平台管理员的全部能力由 authorization_mode 表示，不创建虚假角色授权。 */
-            grants: components["schemas"]["AdminGrant"][];
+            /** @description 查询范围内的显式授权投影。同一角色的授权投影至相同范围时合并为一条。平台管理员的全部能力由 authorization_mode 表示。 */
+            grants: components["schemas"]["AdminEffectiveGrant"][];
+            /** @description 请求人可为被查询账号在查询范围内授予角色。提交时服务端检查选中的角色及其每项能力。 */
+            can_grant: boolean;
             /**
              * @description platform_admin_all 表示被查询者是可信平台管理员，自动拥有任意能力及任意范围（含敏感能力）；explicit_grants 表示按 grants 显式授权。不得用 grants 是否为空判断平台管理员权限。
              * @enum {string}
@@ -396,6 +404,7 @@ export interface operations {
     listAdminRoles: {
         parameters: {
             query?: {
+                /** @description 在角色 ID 和名称中匹配不区分大小写的字面子串。 */
                 keyword?: string;
                 capability?: string;
                 cursor?: string;

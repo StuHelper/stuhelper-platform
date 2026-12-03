@@ -229,8 +229,10 @@ type Action string
 // Change defines model for Change.
 type Change struct {
 	// Conditions 动作资格条件包括内容准入、校园资格、手机号和独立实名。各动作支持全站规则与学校覆盖。
-	Conditions      []ChangeConditions `json:"conditions"`
-	ExpectedVersion string             `json:"expected_version"`
+	Conditions []ChangeConditions `json:"conditions"`
+
+	// ExpectedVersion 目标动作最近读取的 Rule.version。
+	ExpectedVersion string `json:"expected_version"`
 
 	// Reason 配置变更原因，写入平台审计记录。
 	Reason *string `json:"reason,omitempty"`
@@ -274,6 +276,7 @@ type ErrorCode string
 
 // Reset defines model for Reset.
 type Reset struct {
+	// ExpectedVersion 目标动作最近读取的 Rule.version。全站基准变化时重新读取。
 	ExpectedVersion string `json:"expected_version"`
 	Reason          string `json:"reason"`
 }
@@ -286,7 +289,9 @@ type Rule struct {
 
 	// SupportedConditions 动作资格条件包括内容准入、校园资格、手机号和独立实名。各动作支持全站规则与学校覆盖。
 	SupportedConditions *[]RuleSupportedConditions `json:"supported_conditions,omitempty"`
-	Version             string                     `json:"version"`
+
+	// Version 不透明的动作规则版本。学校规则版本包含该动作的全站基准修订。
+	Version string `json:"version"`
 }
 
 // RuleConditions defines model for Rule.Conditions.
@@ -300,9 +305,11 @@ type RuleSource string
 
 // SchoolConfiguration defines model for SchoolConfiguration.
 type SchoolConfiguration struct {
-	Rules   map[string]Rule `json:"rules"`
-	School  string          `json:"school"`
-	Version string          `json:"version"`
+	Rules  map[string]Rule `json:"rules"`
+	School string          `json:"school"`
+
+	// Version 当前范围的修订。保存和重置使用 rules 中对应动作的 Rule.version。
+	Version string `json:"version"`
 }
 
 // CheckEligibilityActionsParams defines parameters for CheckEligibilityActions.
