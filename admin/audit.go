@@ -317,6 +317,50 @@ func classifyMissing(unconfigured bool, callErr, err error) MissingReason {
 	return MissingUnavailable
 }
 
+func (s Service) labelAuditRecords(ctx context.Context, records []Record) {
+	for i := range records {
+		records[i].ActorLabel = ""
+		records[i].TargetLabel = ""
+	}
+	if s.AuditLabels == nil {
+		return
+	}
+
+	references := make([][2]account.Principal, len(records))
+	principals := []account.Principal{}
+	seen := make(map[account.Principal]bool)
+	for i, record := range records {
+		for column, key := range []string{record.Actor, record.Target} {
+			p, err := account.Parse(key)
+			if err != nil {
+				continue
+			}
+			references[i][column] = p
+			if !seen[p] {
+				seen[p] = true
+				principals = append(principals, p)
+			}
+		}
+	}
+	if len(principals) == 0 {
+		return
+	}
+	call, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	labels, err := s.AuditLabels(call, principals)
+	if err != nil || call.Err() != nil {
+		return
+	}
+	for i, refs := range references {
+		if label := labels[refs[0]]; refs[0].Valid() && nonBlank(label, 128) {
+			records[i].ActorLabel = label
+		}
+		if label := labels[refs[1]]; refs[1].Valid() && nonBlank(label, 128) {
+			records[i].TargetLabel = label
+		}
+	}
+}
+
 func (s Service) Operations(ctx context.Context, p account.Principal, f Filter) (Page, error) {
 	out := Page{Source: "platform", Items: []Record{}, MissingModules: []string{}, MissingReasons: map[string]MissingReason{}, QueriedModules: []string{}}
 	if err := validateFilter(f); err != nil {
@@ -409,6 +453,7 @@ func (s Service) Operations(ctx context.Context, p account.Principal, f Filter) 
 			return out, ErrUnavailable
 		}
 	}
+	s.labelAuditRecords(ctx, records)
 	out.Items = records
 	sort.Strings(c.Missing)
 	out.MissingModules = c.Missing

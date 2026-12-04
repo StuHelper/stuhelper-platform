@@ -147,10 +147,13 @@ type AdminAdministratorSummary struct {
 
 // AdminAudit defines model for AdminAudit.
 type AdminAudit struct {
-	Action    string    `json:"action"`
-	Actor     string    `json:"actor"`
-	CreatedAt time.Time `json:"created_at"`
-	Id        string    `json:"id"`
+	Action string `json:"action"`
+	Actor  string `json:"actor"`
+
+	// ActorLabel 已返回审计记录的操作者昵称或公开短 ID。仅在能安全匹配到当前账号资料时返回。
+	ActorLabel *string   `json:"actor_label,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	Id         string    `json:"id"`
 
 	// Result success、denied、failed 或 unknown；不能从缺失字段推测成功。
 	Result string `json:"result"`
@@ -165,6 +168,9 @@ type AdminAudit struct {
 	// Source 原始审计所属业务模块标识。
 	Source string `json:"source"`
 	Target string `json:"target"`
+
+	// TargetLabel 已返回审计记录的账号对象昵称或公开短 ID。仅在能安全匹配到当前账号资料时返回。
+	TargetLabel *string `json:"target_label,omitempty"`
 }
 
 // AdminAuditPage defines model for AdminAuditPage.

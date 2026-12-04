@@ -19,6 +19,8 @@ import (
 type Service struct {
 	// AuditProviders is an immutable host registry; a nil provider is configured but unavailable.
 	AuditProviders map[string]AuditProvider
+	// AuditLabels resolves display labels for account references in an authorized audit page.
+	AuditLabels func(context.Context, []account.Principal) (map[account.Principal]string, error)
 	// CapabilityCatalog lists the capabilities registered by the host for role creation.
 	CapabilityCatalog func(context.Context) ([]string, error)
 	Repo              Repository
