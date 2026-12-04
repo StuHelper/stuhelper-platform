@@ -173,7 +173,15 @@ export interface operations {
                     "application/json": components["schemas"]["Capabilities"];
                 };
             };
-            503: components["responses"]["Unavailable"];
+            /** @description The Platform module is unavailable (module_unavailable), or the capability evaluation did not finish within the request budget (capabilities_unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     getModules: {

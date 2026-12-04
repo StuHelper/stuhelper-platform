@@ -308,7 +308,9 @@ func (r *Registry) capabilityAvailable(ctx context.Context, id, name string, res
 	return ctx.Err() == nil
 }
 
-func (r *Registry) Capabilities(ctx context.Context) []string {
+// Capabilities returns a complete availability evaluation. A probe that uses
+// up the request budget cannot mark modules that were never checked unavailable.
+func (r *Registry) Capabilities(ctx context.Context) ([]string, error) {
 	result := []string{}
 	results := make(map[string]bool)
 	for _, id := range r.order {
@@ -318,8 +320,11 @@ func (r *Registry) Capabilities(ctx context.Context) []string {
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	slices.Sort(result)
-	return result
+	return result, nil
 }
 
 func (r *Registry) Owns(id, cap string) bool {

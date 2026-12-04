@@ -71,21 +71,17 @@ func (a Admission) Preview(ctx context.Context, subject, school string, actions 
 		}
 		seenActions[action] = true
 	}
-	if a.School == "" || a.Facts == nil {
+	if !ValidSchool(a.School) || a.School == "*" || a.Rules == nil || a.Facts == nil {
 		return out, ErrUnavailable
 	}
-	if subject == "" || school != a.School {
+	if !validActor(subject) || school != a.School {
 		return out, ErrForbidden
-	}
-	rules := a.Rules
-	if rules == nil {
-		rules = Defaults{}
 	}
 	loaded := make([]Rule, len(actions))
 	generalConditions := []Condition{}
 	for i, action := range actions {
-		rule, err := rules.Effective(ctx, action, a.School)
-		if err != nil || Validate(rule) != nil {
+		rule, err := a.Rules.Effective(ctx, action, a.School)
+		if err != nil || ValidateAction(action, rule) != nil {
 			return out, ErrUnavailable
 		}
 		loaded[i] = rule

@@ -213,7 +213,10 @@ func TestUnknownAPIRouteAndMethodMismatchReturnJSONProblem(t *testing.T) {
 	route := Route{Method: "GET", Path: "/api/v1/example", Module: "example", Capability: "example.read", Access: Public, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		JSON(w, 200, map[string]bool{"ok": true})
 	})}
-	h, err := NewHandler(registry(t, true), []Route{route}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	head := route
+	head.Method = http.MethodHead
+	head.Path = "/api/v1/metadata"
+	h, err := NewHandler(registry(t, true), []Route{route, head}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,12 +235,17 @@ func TestUnknownAPIRouteAndMethodMismatchReturnJSONProblem(t *testing.T) {
 	// Unmatched method on known /api/v1/* path returns JSON 405 method_not_allowed with Allow header.
 	w405 := httptest.NewRecorder()
 	h.ServeHTTP(w405, httptest.NewRequest("POST", "/api/v1/example", strings.NewReader(`{}`)))
-	if w405.Code != 405 || w405.Header().Get("Allow") != "GET" {
-		t.Fatalf("expected 405 Allow=GET, got %d Allow=%q: %s", w405.Code, w405.Header().Get("Allow"), w405.Body.String())
+	if w405.Code != 405 || w405.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("expected 405 Allow=GET, HEAD, got %d Allow=%q: %s", w405.Code, w405.Header().Get("Allow"), w405.Body.String())
 	}
 	reqID405 := w405.Header().Get("X-Request-ID")
 	if len(reqID405) != 32 || !strings.Contains(w405.Body.String(), `"code":"method_not_allowed"`) || !strings.Contains(w405.Body.String(), `"request_id":"`+reqID405+`"`) {
 		t.Fatalf("unexpected 405 body: %s (X-Request-ID=%s)", w405.Body.String(), reqID405)
+	}
+	headOnly := httptest.NewRecorder()
+	h.ServeHTTP(headOnly, httptest.NewRequest(http.MethodGet, head.Path, nil))
+	if headOnly.Code != http.StatusMethodNotAllowed || headOnly.Header().Get("Allow") != "HEAD" {
+		t.Errorf("expected 405 Allow=HEAD, got %d Allow=%q", headOnly.Code, headOnly.Header().Get("Allow"))
 	}
 }
 

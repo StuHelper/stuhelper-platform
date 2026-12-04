@@ -89,3 +89,6 @@ WITH changed AS (
  WHERE action='publish_course' AND conditions ? 'course_enrollment' RETURNING school
 )
 UPDATE platform.eligibility_revisions SET revision=revision+1 WHERE school IN (SELECT school FROM changed);
+
+-- +migration 8
+ALTER TABLE platform.eligibility_rules ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1 CHECK(revision>0);

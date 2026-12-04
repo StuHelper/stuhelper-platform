@@ -171,6 +171,20 @@ type Effective struct {
 	Revision          string            `json:"revision"`
 	Grants            []Grant           `json:"grants"`
 }
+
+type EffectiveGrant struct {
+	Grant
+	CanRevoke bool `json:"can_revoke"`
+}
+
+type EffectiveAuthorization struct {
+	AuthorizationMode AuthorizationMode `json:"authorization_mode"`
+	Subject           string            `json:"subject"`
+	Revision          string            `json:"revision"`
+	Grants            []EffectiveGrant  `json:"grants"`
+	CanGrant          bool              `json:"can_grant"`
+}
+
 type Mutation struct {
 	RoleID           string `json:"role_id"`
 	Scope            Scope  `json:"scope"`

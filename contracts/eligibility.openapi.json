@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "StuHelper action eligibility configuration",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/api/v1/platform/eligibility/{school}/{action}": {
@@ -491,7 +491,8 @@
       "session": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "stuhelper_session"
+        "name": "stuhelper_auth_session",
+        "description": "由宿主身份服务建立的应用会话。"
       }
     },
     "schemas": {
@@ -504,7 +505,8 @@
         ],
         "properties": {
           "version": {
-            "type": "string"
+            "type": "string",
+            "description": "不透明的动作规则版本。学校规则版本包含该动作的全站基准修订。"
           },
           "conditions": {
             "type": "array",
@@ -559,7 +561,8 @@
           "expected_version": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "目标动作最近读取的 Rule.version。"
           },
           "conditions": {
             "type": "array",
@@ -661,7 +664,8 @@
           "expected_version": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "description": "目标动作最近读取的 Rule.version。全站基准变化时重新读取。"
           },
           "reason": {
             "type": "string",
@@ -683,7 +687,8 @@
             "type": "string"
           },
           "version": {
-            "type": "string"
+            "type": "string",
+            "description": "当前范围的修订。保存和重置使用 rules 中对应动作的 Rule.version。"
           },
           "rules": {
             "type": "object",

@@ -37,6 +37,15 @@ func (f *stubFacts) Facts(_ context.Context, _, _ string, conditions []e.Conditi
 	return out, nil
 }
 
+func TestEligibilityPreflightWithoutRuleSourceFailsClosed(t *testing.T) {
+	facts := &stubFacts{}
+	admission := e.Admission{School: "buaa", Facts: facts}
+	result, err := admission.Preview(t.Context(), "member", "buaa", []string{"resources.purchase"})
+	if !errors.Is(err, e.ErrUnavailable) || len(result.Items) != 0 || facts.calls != 0 {
+		t.Fatalf("unwired preflight evaluated rules or contacted facts: %+v, err %v, calls %d", result, err, facts.calls)
+	}
+}
+
 func TestEligibilityPreflightBatchAndDegradedFacts(t *testing.T) {
 	ctx := context.Background()
 	facts := &stubFacts{

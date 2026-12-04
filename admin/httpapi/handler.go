@@ -71,12 +71,13 @@ func (h Handler) Routes() []transport.Route {
 	for _, pattern := range routePatterns {
 		method, path := split(pattern)
 		out = append(out, transport.Route{
-			Method:     method,
-			Path:       "/api/v1/platform/admin" + path,
-			Module:     "platform",
-			Capability: "platform.modules",
-			Access:     transport.Public,
-			Handler:    transport.WithUnavailableCode(mux, a.ErrUnavailable.Error()),
+			Method:          method,
+			Path:            "/api/v1/platform/admin" + path,
+			Module:          "platform",
+			Capability:      "platform.modules",
+			Access:          transport.Public,
+			UnavailableCode: a.ErrUnavailable.Error(),
+			Handler:         mux,
 		})
 	}
 	return out
@@ -162,11 +163,12 @@ func (h Handler) serve(w http.ResponseWriter, r *http.Request) {
 		scope.Module = "*"
 	}
 	var out any
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
 	case r.URL.Path == "/api/v1/platform/admin/role-templates":
 		// Templates disclose only public suggestions, but still require a live identity.
 		out, err = h.Service.Templates(r.Context(), p)
-	case r.URL.Path == "/api/v1/platform/admin/roles" && r.Method == "GET":
+	case r.URL.Path == "/api/v1/platform/admin/roles" && read:
 		rf := a.RoleFilter{Keyword: q.Get("keyword"), Capability: q.Get("capability"), Cursor: q.Get("cursor"), Limit: 50}
 		if q.Has("limit") {
 			rf.Limit, err = strconv.Atoi(q.Get("limit"))
@@ -183,7 +185,7 @@ func (h Handler) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.PathValue("role") != "":
 		out, err = h.Service.Role(r.Context(), p, r.PathValue("role"))
-	case r.URL.Path == "/api/v1/platform/admin/administrators" && r.Method == "GET":
+	case r.URL.Path == "/api/v1/platform/admin/administrators" && read:
 		af := a.AdministratorFilter{Scope: scope, RoleID: q.Get("role_id"), Capability: q.Get("capability"), Cursor: q.Get("cursor"), Limit: 50}
 		if q.Has("limit") {
 			af.Limit, err = strconv.Atoi(q.Get("limit"))
