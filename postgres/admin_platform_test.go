@@ -36,7 +36,7 @@ func TestClosureAuditRequiresIndependentGlobalGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.Change(t.Context(), boss, member.Key(), "revoke-closure-auditor", a.Mutation{
-		RoleID: "closure-auditor", Scope: a.Global, ExpectedRevision: revision, Reason: "audit assignment ended",
+		RoleID: "closure-auditor", Scope: a.Global, ExpectedRevision: revision,
 	}, true)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestClosureAuditRequiresIndependentGlobalGrant(t *testing.T) {
 func TestPlatformAdministratorAllCapabilitiesAndDelegation(t *testing.T) {
 	s, repo := service(t)
 	scopes := []a.Scope{a.Global, school, {School: "other-school", Group: "other-group", Module: "billing"}}
-	capabilities := []string{"resources.manage", "billing.refund", "verification.materials.read", "verification.profile.full", "future-module.sensitive"}
+	capabilities := []string{"resources.manage", "billing.refund", "verification.materials.read", "verification.profile.full", "guard.read", "guard.rules.manage", "future-module.sensitive"}
 	for _, capability := range capabilities {
 		for _, scope := range scopes {
 			if err := s.Evaluate(ctx, boss, capability, scope); err != nil {
@@ -62,7 +62,7 @@ func TestPlatformAdministratorAllCapabilitiesAndDelegation(t *testing.T) {
 	}
 	role(t, s, "sensitive-business", "billing.refund", "verification.materials.read", "resources.manage")
 	scope := a.Scope{School: "other-school", Group: "other-group", Module: "billing"}
-	mutation := a.Mutation{RoleID: "sensitive-business", Scope: scope, ExpectedRevision: "0", Reason: "explicit delegation"}
+	mutation := a.Mutation{RoleID: "sensitive-business", Scope: scope, ExpectedRevision: "0"}
 	revision, err := s.Change(ctx, boss, member.Key(), "delegate-sensitive", mutation, false)
 	if err != nil || revision.Revision != "1" {
 		t.Fatal(revision, err)

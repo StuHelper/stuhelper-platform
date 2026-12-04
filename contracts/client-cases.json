@@ -152,7 +152,6 @@
                 "group": "*",
                 "module": "resources"
               },
-              "reason": "semester assignment",
               "result": "success",
               "created_at": "2026-11-18T00:00:00Z",
               "role_id": "resources",

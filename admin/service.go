@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/StuHelper/stuhelper-platform/account"
@@ -17,10 +19,12 @@ import (
 type Service struct {
 	// AuditProviders is an immutable host registry; a nil provider is configured but unavailable.
 	AuditProviders map[string]AuditProvider
-	Repo           Repository
-	Identity       Identity
-	Now            func() time.Time
-	Logger         *slog.Logger
+	// CapabilityCatalog lists the capabilities registered by the host for role creation.
+	CapabilityCatalog func(context.Context) ([]string, error)
+	Repo              Repository
+	Identity          Identity
+	Now               func() time.Time
+	Logger            *slog.Logger
 }
 
 func (s Service) now() time.Time {
@@ -92,6 +96,34 @@ func (s Service) Templates(ctx context.Context, p account.Principal) ([]Role, er
 	return Templates(), nil
 }
 
+// RoleCapabilities serves the host's configured capability choices to platform administrators.
+func (s Service) RoleCapabilities(ctx context.Context, p account.Principal) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	platform, err := s.identity(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if !platform {
+		return nil, ErrForbidden
+	}
+	if s.CapabilityCatalog == nil {
+		return nil, ErrUnavailable
+	}
+	capabilities, err := s.CapabilityCatalog(ctx)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	all := append([]string{}, capabilities...)
+	for _, cap := range all {
+		if !validCapability(cap) {
+			return nil, ErrUnavailable
+		}
+	}
+	slices.Sort(all)
+	return slices.Compact(all), nil
+}
+
 // Evaluate accepts an authenticated, trusted principal and the object's actual
 // scope supplied by the owning service. No identity or scope comes from a client flag.
 // Every call checks current identity. Non-platform administrators also read current
@@ -131,9 +163,12 @@ func (s Service) Role(ctx context.Context, p account.Principal, id string) (out 
 	})
 	return
 }
+
+// Effective defaults an empty scope to the caller's live authorized read scopes.
 func (s Service) Effective(ctx context.Context, p account.Principal, subject string, scope Scope) (out EffectiveAuthorization, err error) {
 	target, parseErr := account.Parse(subject)
-	if parseErr != nil || !scope.Valid() {
+	autoScope := scope == (Scope{})
+	if parseErr != nil || (!autoScope && !scope.Valid()) {
 		return out, ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -144,17 +179,29 @@ func (s Service) Effective(ctx context.Context, p account.Principal, subject str
 	}
 	self := p.Key() == subject
 	var callerGrants []Grant
+	var readable []Scope
 	var all Effective
 	err = s.Repo.View(ctx, func(st Store) error {
-		if !self && !platform {
+		switch {
+		case self || platform:
+			if autoScope {
+				scope = Global
+			}
+			readable = []Scope{scope}
+		default:
 			caller, e := st.Effective(ctx, p.Key())
 			if e != nil {
 				return e
 			}
-			if !grantsAllow(caller.Grants, "platform.authorization.read", scope) {
+			callerGrants = caller.Grants
+			if autoScope {
+				readable = capabilityScopes(callerGrants, "platform.authorization.read")
+			} else if grantsAllow(callerGrants, "platform.authorization.read", scope) {
+				readable = []Scope{scope}
+			}
+			if len(readable) == 0 {
 				return ErrForbidden
 			}
-			callerGrants = caller.Grants
 		}
 		var e error
 		all, e = st.Effective(ctx, subject)
@@ -181,37 +228,50 @@ func (s Service) Effective(ctx context.Context, p account.Principal, subject str
 		}
 	}
 	out = EffectiveAuthorization{
-		Subject: subject, Revision: all.Revision, Grants: []EffectiveGrant{}, AuthorizationMode: ExplicitGrants,
-		CanGrant: !self && grantAllowed(callerGrants, platform, "platform.authorization.manage", scope),
+		Subject: subject, Revision: all.Revision, GrantScopes: []Scope{}, AuthorizationMode: ExplicitGrants,
+	}
+	if !self {
+		out.GrantScopes, err = eligibleGrantScopes(ctx, callerGrants, platform, readable, autoScope)
+		if err != nil {
+			return out, err
+		}
+		out.CanGrant = len(out.GrantScopes) != 0
 	}
 	if targetPlatform {
 		out.AuthorizationMode = PlatformAdminAll
 	}
-	out.Grants = visibleGrants(all.Grants, callerGrants, platform, scope)
-	return out, nil
+	out.Grants, err = visibleGrants(ctx, all.Grants, callerGrants, platform, readable)
+	return out, err
 }
 
-func visibleGrants(grants, callerGrants []Grant, platform bool, scope Scope) []EffectiveGrant {
+func visibleGrants(ctx context.Context, grants, callerGrants []Grant, platform bool, scopes []Scope) ([]EffectiveGrant, error) {
 	rows := []EffectiveGrant{}
 	positions := map[GrantTarget]int{}
 	for _, grant := range grants {
-		intersection, ok := grant.Scope.Intersection(scope)
-		if !ok {
-			continue
+		if err := ctx.Err(); err != nil {
+			return nil, ErrUnavailable
 		}
-		canRevoke := intersection == grant.Scope &&
-			grantAllowed(callerGrants, platform, "platform.authorization.manage", grant.Scope) &&
+		canRevoke := grantAllowed(callerGrants, platform, "platform.authorization.manage", grant.Scope) &&
 			coversRoleCapabilities(callerGrants, platform, grant.Role, grant.Scope)
-		target := GrantTarget{RoleID: grant.Role.ID, Scope: intersection}
-		if position, exists := positions[target]; exists {
-			rows[position].CanRevoke = rows[position].CanRevoke || canRevoke
-			continue
+		for _, scope := range scopes {
+			intersection, ok := grant.Scope.Intersection(scope)
+			if !ok {
+				continue
+			}
+			exactRevoke := intersection == grant.Scope && canRevoke
+			target := GrantTarget{RoleID: grant.Role.ID, Scope: intersection}
+			if position, exists := positions[target]; exists {
+				rows[position].CanRevoke = rows[position].CanRevoke || exactRevoke
+				continue
+			}
+			if len(rows) == 1000 {
+				return nil, ErrInvalid
+			}
+			positions[target] = len(rows)
+			rows = append(rows, EffectiveGrant{Grant: Grant{Role: grant.Role, Scope: intersection}, CanRevoke: exactRevoke})
 		}
-		positions[target] = len(rows)
-		grant.Scope = intersection
-		rows = append(rows, EffectiveGrant{Grant: grant, CanRevoke: canRevoke})
 	}
-	return rows
+	return rows, nil
 }
 
 func digest(v any) string {
@@ -221,7 +281,7 @@ func digest(v any) string {
 }
 func (s Service) CreateRole(ctx context.Context, p account.Principal, key string, in RoleInput) (out Role, err error) {
 	in.Role.CreatedAt = nil
-	if !validRole(in.Role) || !nonBlank(in.Reason, 512) || !validKey(key) {
+	if !validRoleDefinition(in.Role) || !validKey(key) {
 		return out, ErrInvalid
 	}
 	in.Role.LabelKey = ""
@@ -245,12 +305,15 @@ func (s Service) CreateRole(ctx context.Context, p account.Principal, key string
 			return json.Unmarshal(b, &out)
 		}
 		created := in.Role
+		if created.ID == "" {
+			created.ID = "role-" + strings.ToLower(rand.Text())
+		}
 		created.CreatedAt = &at
 		if e = st.CreateRole(ctx, created); e != nil {
 			return e
 		}
 		out = created
-		if e = st.Record(ctx, Record{Source: "platform", Actor: p.Key(), Action: "role.create", Target: out.ID, Scope: Global, Reason: in.Reason, Result: "success", CreatedAt: at}); e != nil {
+		if e = st.Record(ctx, Record{Source: "platform", Actor: p.Key(), Action: "role.create", Target: out.ID, Scope: Global, Result: "success", CreatedAt: at}); e != nil {
 			return e
 		}
 		b, _ = json.Marshal(out)
@@ -259,7 +322,7 @@ func (s Service) CreateRole(ctx context.Context, p account.Principal, key string
 	return
 }
 func (s Service) Change(ctx context.Context, p account.Principal, subject, key string, in Mutation, revoke bool) (out Revision, err error) {
-	if _, e := account.Parse(subject); e != nil || !identifier.MatchString(in.RoleID) || !in.Scope.Valid() || !nonBlank(in.Reason, 512) || !validKey(key) {
+	if _, e := account.Parse(subject); e != nil || !identifier.MatchString(in.RoleID) || !in.Scope.Valid() || !validKey(key) {
 		return out, ErrInvalid
 	}
 	n, e := strconv.ParseInt(in.ExpectedRevision, 10, 64)
@@ -311,7 +374,7 @@ func (s Service) Change(ctx context.Context, p account.Principal, subject, key s
 		if revoke {
 			action = "role.revoke"
 		}
-		if e = st.Record(ctx, Record{Source: "platform", Actor: p.Key(), Action: action, Target: subject, RoleID: in.RoleID, Revision: out.Revision, Scope: in.Scope, Reason: in.Reason, Result: "success", CreatedAt: at}); e != nil {
+		if e = st.Record(ctx, Record{Source: "platform", Actor: p.Key(), Action: action, Target: subject, RoleID: in.RoleID, Revision: out.Revision, Scope: in.Scope, Result: "success", CreatedAt: at}); e != nil {
 			return e
 		}
 		b, _ = json.Marshal(out)

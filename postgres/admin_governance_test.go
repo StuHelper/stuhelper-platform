@@ -23,7 +23,7 @@ func TestAdminRoleKeywordMatchesLiteralSymbols(t *testing.T) {
 		{ID: "literal", Name: "审核%组、课程_维护、北航\\资料 Case", Capabilities: []string{"reviews.moderate"}},
 		{ID: "ordinary", Name: "审核甲组、课程甲维护、北航资料", Capabilities: []string{"reviews.moderate"}},
 	} {
-		if _, err := s.CreateRole(ctx, boss, "create:"+role.ID, a.RoleInput{Role: role, Reason: "role keyword search"}); err != nil {
+		if _, err := s.CreateRole(ctx, boss, "create:"+role.ID, a.RoleInput{Role: role}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -34,6 +34,23 @@ func TestAdminRoleKeywordMatchesLiteralSymbols(t *testing.T) {
 				t.Fatalf("keyword %q returned %+v, err %v", keyword, page, err)
 			}
 		})
+	}
+}
+
+func TestRoleCreationGeneratesStableIdentifierAndAudit(t *testing.T) {
+	s, repo := service(t)
+	input := a.RoleInput{Role: a.Role{Name: "课程审核", Capabilities: []string{"reviews.moderate"}}}
+	created, err := s.CreateRole(t.Context(), boss, "new-role", input)
+	if err != nil || created.ID == "" {
+		t.Fatalf("role creation did not return its generated identifier: %+v, %v", created, err)
+	}
+	replayed, err := s.CreateRole(t.Context(), boss, "new-role", input)
+	if err != nil || replayed.ID != created.ID {
+		t.Fatalf("replay did not preserve the generated identifier: %+v, %v", replayed, err)
+	}
+	var recorded int
+	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE actor=$1 AND action='role.create' AND target=$2 AND created_at IS NOT NULL AND reason=''`, boss.Key(), created.ID).Scan(&recorded); err != nil || recorded != 1 {
+		t.Fatalf("expected one automatic audit record, got %d, %v", recorded, err)
 	}
 }
 
@@ -49,7 +66,7 @@ func TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation(t *testing.T) {
 		{ID: "reviews", Name: "评价审核", Capabilities: []string{"reviews.moderate"}},
 		{ID: "resources", Name: "资料维护", Capabilities: []string{"resources.manage"}},
 	} {
-		if _, err := s.CreateRole(ctx, boss, "create:"+role.ID, a.RoleInput{Role: role, Reason: "scoped grant fixture"}); err != nil {
+		if _, err := s.CreateRole(ctx, boss, "create:"+role.ID, a.RoleInput{Role: role}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -64,9 +81,10 @@ func TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation(t *testing.T) {
 	mux := http.NewServeMux()
 	ah.Handler{Service: s, Authenticate: func(*http.Request) (account.Principal, error) { return caller, nil }}.Register(mux)
 	type effectiveActions struct {
-		CanGrant *bool  `json:"can_grant"`
-		Revision string `json:"revision"`
-		Grants   []struct {
+		CanGrant    *bool     `json:"can_grant"`
+		GrantScopes []a.Scope `json:"grant_scopes"`
+		Revision    string    `json:"revision"`
+		Grants      []struct {
 			Role      a.Role  `json:"role"`
 			Scope     a.Scope `json:"scope"`
 			CanRevoke *bool   `json:"can_revoke"`
@@ -74,12 +92,16 @@ func TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation(t *testing.T) {
 	}
 	request := func(subject account.Principal, school string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/platform/admin/administrators/"+subject.Key()+"/effective?school="+school, nil))
+		path := "/api/v1/platform/admin/administrators/" + subject.Key() + "/effective"
+		if school != "" {
+			path += "?school=" + school
+		}
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		return w
 	}
 	read := func(subject account.Principal) effectiveActions {
 		t.Helper()
-		w := request(subject, school.School)
+		w := request(subject, "")
 		var result effectiveActions
 		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.CanGrant == nil {
 			t.Fatalf("invalid effective actions response %d: %s", w.Code, w.Body.String())
@@ -87,7 +109,7 @@ func TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation(t *testing.T) {
 		return result
 	}
 	result := read(target)
-	if !*result.CanGrant || len(result.Grants) != 2 {
+	if !*result.CanGrant || !slices.Equal(result.GrantScopes, []a.Scope{school}) || len(result.Grants) != 2 {
 		t.Fatalf("scoped delegator should see two distinct grants and an available grant action: %+v", result)
 	}
 	revocable := map[string]int{}
@@ -109,7 +131,7 @@ func TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation(t *testing.T) {
 		t.Fatal("self grant was selectable")
 	}
 	if _, err := s.Change(t.Context(), delegate, target.Key(), "revoke-explicit", a.Mutation{
-		RoleID: "reviews", Scope: school, ExpectedRevision: result.Revision, Reason: "remove school grant",
+		RoleID: "reviews", Scope: school, ExpectedRevision: result.Revision,
 	}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -124,13 +146,22 @@ func TestEffectiveGrantActionsUseExactScopeAndCurrentDelegation(t *testing.T) {
 	}
 	caller = reader
 	result = read(target)
-	if *result.CanGrant || len(result.Grants) != 2 {
+	if *result.CanGrant || len(result.GrantScopes) != 0 || len(result.Grants) != 2 {
 		t.Fatalf("read-only administrator should see grants without a grant action: %+v", result)
 	}
 	for _, g := range result.Grants {
 		if g.CanRevoke == nil || *g.CanRevoke {
 			t.Fatalf("read-only administrator may revoke grant: %+v", g)
 		}
+	}
+	caller = boss
+	result = read(target)
+	if !*result.CanGrant || !slices.Equal(result.GrantScopes, []a.Scope{a.Global}) || len(result.Grants) != 3 {
+		t.Fatalf("platform admin should see the full site without filters: %+v", result)
+	}
+	caller = member
+	if w := request(target, ""); w.Code != http.StatusForbidden {
+		t.Fatalf("caller without live role read access returned %d: %s", w.Code, w.Body.String())
 	}
 }
 
@@ -144,8 +175,7 @@ func TestAdminRoleListAndScopedAdministratorLookup(t *testing.T) {
 		t.Helper()
 		now = base.Add(offset)
 		if _, err := s.CreateRole(ctx, boss, "create:"+id, a.RoleInput{
-			Role:   a.Role{ID: id, Name: name, Capabilities: caps},
-			Reason: "create role for list test",
+			Role: a.Role{ID: id, Name: name, Capabilities: caps},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +330,6 @@ func TestAdminRoleListAndScopedAdministratorLookup(t *testing.T) {
 		RoleID:           "reader-a",
 		Scope:            schoolA,
 		ExpectedRevision: "1",
-		Reason:           "revoke read access",
 	}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +369,6 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 			Add:              []a.GrantTarget{{RoleID: "mod-v1", Scope: buaa}},
 			Revoke:           []a.GrantTarget{},
 			ExpectedRevision: "1",
-			Reason:           "self grant forbidden",
 		})
 		return err
 	}())
@@ -358,7 +386,6 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 		Add:              []sdk.AdminGrantTarget{{RoleId: "mod-v2", Scope: sdk.AdminScope{School: "buaa", Group: "*", Module: "*"}}},
 		Revoke:           []sdk.AdminGrantTarget{{RoleId: "mod-v1", Scope: sdk.AdminScope{School: "buaa", Group: "*", Module: "*"}}},
 		ExpectedRevision: "1",
-		Reason:           "upgrade reviewer role without downtime",
 	})
 	if err != nil || swapResp.JSON200 == nil || swapResp.JSON200.Revision != "2" {
 		t.Fatalf("atomic swap failed: %+v, err=%v", swapResp, err)
@@ -368,7 +395,6 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 		Add:              []sdk.AdminGrantTarget{{RoleId: "mod-v2", Scope: sdk.AdminScope{School: "buaa", Group: "*", Module: "*"}}},
 		Revoke:           []sdk.AdminGrantTarget{{RoleId: "mod-v1", Scope: sdk.AdminScope{School: "buaa", Group: "*", Module: "*"}}},
 		ExpectedRevision: "1",
-		Reason:           "upgrade reviewer role without downtime",
 	})
 	if err != nil || replaySwap.JSON200 == nil || replaySwap.JSON200.Revision != "2" {
 		t.Fatalf("atomic swap replay failed: %+v, err=%v", replaySwap, err)
@@ -411,7 +437,7 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 	}
 
 	for _, field := range []string{"absent", "null"} {
-		body := map[string]any{"reason": "check required field", "items": batchItems[:1]}
+		body := map[string]any{"items": batchItems[:1]}
 		if field == "null" {
 			body["dry_run"] = nil
 		}
@@ -435,8 +461,8 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 
 	previewResp, err := client.BatchChangeAdminGrantsWithResponse(ctx, &sdk.BatchChangeAdminGrantsParams{}, sdk.AdminBatchGrantChangesInput{
 		DryRun: true,
-		Reason: "semester handover preview",
-		Items:  batchItems,
+
+		Items: batchItems,
 	})
 	if err != nil || previewResp.JSON200 == nil || !previewResp.JSON200.DryRun || len(previewResp.JSON200.Items) != 4 {
 		t.Fatalf("batch preview failed: %+v, err=%v", previewResp, err)
@@ -465,8 +491,8 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 	// Executing dry_run=false without Idempotency-Key is rejected with 400.
 	noKeyResp, err := client.BatchChangeAdminGrantsWithResponse(ctx, &sdk.BatchChangeAdminGrantsParams{}, sdk.AdminBatchGrantChangesInput{
 		DryRun: false,
-		Reason: "semester handover execute",
-		Items:  batchItems,
+
+		Items: batchItems,
 	})
 	if err != nil || noKeyResp.StatusCode() != 400 {
 		t.Fatalf("expected 400 without Idempotency-Key, got %+v, err=%v", noKeyResp, err)
@@ -475,8 +501,8 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 	batchKey := "batch-handover-2026"
 	execResp, err := client.BatchChangeAdminGrantsWithResponse(ctx, &sdk.BatchChangeAdminGrantsParams{IdempotencyKey: &batchKey}, sdk.AdminBatchGrantChangesInput{
 		DryRun: false,
-		Reason: "semester handover execute",
-		Items:  batchItems,
+
+		Items: batchItems,
 	})
 	if err != nil || execResp.JSON200 == nil || execResp.JSON200.DryRun || len(execResp.JSON200.Items) != 4 {
 		t.Fatalf("batch execute failed: %+v, err=%v", execResp, err)
@@ -507,8 +533,8 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 	}
 	replayBatch, err := client.BatchChangeAdminGrantsWithResponse(ctx, &sdk.BatchChangeAdminGrantsParams{IdempotencyKey: &batchKey}, sdk.AdminBatchGrantChangesInput{
 		DryRun: false,
-		Reason: "semester handover execute",
-		Items:  batchItems,
+
+		Items: batchItems,
 	})
 	if err != nil || replayBatch.JSON200 == nil || replayBatch.JSON200.Items[0].Status != sdk.AdminBatchGrantChangeResultItemStatusSucceeded || replayBatch.JSON200.Items[0].Revision != "2" {
 		t.Fatalf("batch replay failed: %+v, err=%v", replayBatch, err)
@@ -520,7 +546,7 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 
 	conflictKey := "stale-revision-only"
 	conflictInput := sdk.AdminBatchGrantChangesInput{
-		Reason: "stale revision", Items: batchItems[1:2],
+		Items: batchItems[1:2],
 	}
 	conflict, err := client.BatchChangeAdminGrantsWithResponse(ctx, &sdk.BatchChangeAdminGrantsParams{IdempotencyKey: &conflictKey}, conflictInput)
 	if err != nil || conflict.JSON200 == nil || len(conflict.JSON200.Items) != 1 || conflict.JSON200.Items[0].Status != sdk.AdminBatchGrantChangeResultItemStatusConflict {
@@ -532,7 +558,6 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 		RoleID:           "delegator",
 		Scope:            buaa,
 		ExpectedRevision: "2",
-		Reason:           "end delegation",
 	}, true); err != nil {
 		t.Fatal(err)
 	}
@@ -542,8 +567,8 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 	}
 	revokedReplay, err := client.BatchChangeAdminGrantsWithResponse(ctx, &sdk.BatchChangeAdminGrantsParams{IdempotencyKey: &batchKey}, sdk.AdminBatchGrantChangesInput{
 		DryRun: false,
-		Reason: "semester handover execute",
-		Items:  batchItems,
+
+		Items: batchItems,
 	})
 	if err != nil || revokedReplay.StatusCode() != 403 {
 		t.Fatalf("expected 403 after delegator revocation, got %+v, err=%v", revokedReplay, err)

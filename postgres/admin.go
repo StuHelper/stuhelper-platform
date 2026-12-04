@@ -280,7 +280,7 @@ func (s *adminStore) ListAdministrators(ctx context.Context, q a.AdministratorQu
 	return out, adminError(grantRows.Err())
 }
 
-func (s *adminStore) ApplyGrantChanges(ctx context.Context, subject, expectedRevision string, add, revoke []a.GrantTarget, actor, reason string, at time.Time) (a.Revision, error) {
+func (s *adminStore) ApplyGrantChanges(ctx context.Context, subject, expectedRevision string, add, revoke []a.GrantTarget, actor string, at time.Time) (a.Revision, error) {
 	if _, e := s.tx.ExecContext(ctx, `SAVEPOINT admin_grant_change`); e != nil {
 		return a.Revision{}, adminError(e)
 	}
@@ -330,12 +330,12 @@ func (s *adminStore) ApplyGrantChanges(ctx context.Context, subject, expectedRev
 	}
 	revStr := strconv.FormatInt(revision, 10)
 	for _, t := range revoke {
-		if e := s.Record(ctx, a.Record{Source: "platform", Actor: actor, Action: "role.revoke", Target: subject, RoleID: t.RoleID, Revision: revStr, Scope: t.Scope, Reason: reason, Result: "success", CreatedAt: at}); e != nil {
+		if e := s.Record(ctx, a.Record{Source: "platform", Actor: actor, Action: "role.revoke", Target: subject, RoleID: t.RoleID, Revision: revStr, Scope: t.Scope, Result: "success", CreatedAt: at}); e != nil {
 			return abort(e)
 		}
 	}
 	for _, t := range add {
-		if e := s.Record(ctx, a.Record{Source: "platform", Actor: actor, Action: "role.grant", Target: subject, RoleID: t.RoleID, Revision: revStr, Scope: t.Scope, Reason: reason, Result: "success", CreatedAt: at}); e != nil {
+		if e := s.Record(ctx, a.Record{Source: "platform", Actor: actor, Action: "role.grant", Target: subject, RoleID: t.RoleID, Revision: revStr, Scope: t.Scope, Result: "success", CreatedAt: at}); e != nil {
 			return abort(e)
 		}
 	}

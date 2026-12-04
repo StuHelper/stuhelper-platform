@@ -250,7 +250,7 @@ func (r *Repository) Apply(ctx context.Context, in e.Update) (e.Rule, error) {
 		{`INSERT INTO platform.eligibility_rules(school,action,conditions,revision) VALUES($1,$2,$3,$4)
 ON CONFLICT(school,action) DO UPDATE SET conditions=EXCLUDED.conditions,revision=EXCLUDED.revision`, []any{in.School, in.Action, conditions, revision + 1}},
 		{`INSERT INTO platform.eligibility_requests VALUES($1,$2,$3,$4,$5)`, []any{in.Actor, in.Key, digest, result, in.At}},
-		{`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module,reason) VALUES($1,'eligibility.set',$2,$3,$4,$5,'platform',$6)`, []any{in.Actor, in.School + ":" + in.Action, result, in.At, in.School, in.Change.Reason}},
+		{`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES($1,'eligibility.set',$2,$3,$4,$5,'platform')`, []any{in.Actor, in.School + ":" + in.Action, result, in.At, in.School}},
 	}
 	if in.School == "*" {
 		statements = append(statements, struct {
@@ -321,7 +321,7 @@ func (r *Repository) Reset(ctx context.Context, in e.ResetUpdate) (e.Rule, error
 		{`DELETE FROM platform.eligibility_requests WHERE actor=$1 AND key=$2`, []any{in.Actor, in.Key}},
 		{`UPDATE platform.eligibility_revisions SET revision=revision+1 WHERE school=$1`, []any{in.School}},
 		{`INSERT INTO platform.eligibility_requests VALUES($1,$2,$3,$4,$5)`, []any{in.Actor, in.Key, digest, result, in.At}},
-		{`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module,reason) VALUES($1,'eligibility.reset',$2,$3,$4,$5,'platform',$6)`, []any{in.Actor, in.School + ":" + in.Action, result, in.At, in.School, in.Reset.Reason}},
+		{`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES($1,'eligibility.reset',$2,$3,$4,$5,'platform')`, []any{in.Actor, in.School + ":" + in.Action, result, in.At, in.School}},
 	} {
 		if _, err = tx.ExecContext(call, statement.query, statement.args...); err != nil {
 			return e.Rule{}, unavailable(err)

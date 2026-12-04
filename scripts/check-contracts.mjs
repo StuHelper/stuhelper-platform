@@ -32,10 +32,10 @@ export function checkContracts(base = process.env.CONTRACT_BASE_REF || 'HEAD') {
       fs.writeFileSync(prior, previous.stdout);
       // Each exception matches one approved migration diagnostic. Remove it once
       // neither comparison base includes the retired contract.
-      const exceptions = ['--err-ignore', 'contracts/contract-migrations.err-ignore'];
-      if (file === 'contracts/admin.openapi.json') {
-        exceptions.push('--warn-ignore', 'contracts/admin-capability-migration.warn-ignore');
-      }
+      const exceptions = [
+        '--err-ignore', 'contracts/contract-migrations.err-ignore',
+        '--warn-ignore', 'contracts/contract-migrations.warn-ignore',
+      ];
       execFileSync('go', [...tool, 'breaking', prior, file, '--allow-external-refs=false', '--fail-on', 'WARN', ...exceptions], { stdio: 'inherit' });
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });

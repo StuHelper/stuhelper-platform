@@ -233,9 +233,6 @@ type Change struct {
 
 	// ExpectedVersion 目标动作最近读取的 Rule.version。
 	ExpectedVersion string `json:"expected_version"`
-
-	// Reason 配置变更原因，写入平台审计记录。
-	Reason *string `json:"reason,omitempty"`
 }
 
 // ChangeConditions defines model for Change.Conditions.
@@ -278,7 +275,6 @@ type ErrorCode string
 type Reset struct {
 	// ExpectedVersion 目标动作最近读取的 Rule.version。全站基准变化时重新读取。
 	ExpectedVersion string `json:"expected_version"`
-	Reason          string `json:"reason"`
 }
 
 // Rule defines model for Rule.

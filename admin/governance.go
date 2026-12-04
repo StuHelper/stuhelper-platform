@@ -26,10 +26,6 @@ type administratorCursor struct {
 	AfterSubject  string `json:"after_subject"`
 }
 
-func validReason(s string) bool {
-	return clean(s, 512) && strings.TrimSpace(s) != ""
-}
-
 func validRevisionString(s string) (int64, bool) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || n < 0 || strconv.FormatInt(n, 10) != s {
@@ -65,6 +61,50 @@ func hasCapabilityAnyScope(grants []Grant, platform bool, cap string) bool {
 		}
 	}
 	return false
+}
+
+func capabilityScopes(grants []Grant, capability string) []Scope {
+	scopes := []Scope{}
+	seen := map[Scope]bool{}
+	for _, g := range grants {
+		if !seen[g.Scope] && slices.Contains(g.Role.Capabilities, capability) {
+			seen[g.Scope] = true
+			scopes = append(scopes, g.Scope)
+		}
+	}
+	return scopes
+}
+
+func eligibleGrantScopes(ctx context.Context, grants []Grant, platform bool, readable []Scope, autoScope bool) ([]Scope, error) {
+	result := []Scope{}
+	if platform {
+		return readable, nil
+	}
+	if !autoScope {
+		if grantsAllow(grants, "platform.authorization.manage", readable[0]) {
+			return readable, nil
+		}
+		return result, nil
+	}
+	managed := capabilityScopes(grants, "platform.authorization.manage")
+	seen := map[Scope]bool{}
+	for _, read := range readable {
+		if err := ctx.Err(); err != nil {
+			return nil, ErrUnavailable
+		}
+		for _, manage := range managed {
+			scope, ok := read.Intersection(manage)
+			if !ok || seen[scope] {
+				continue
+			}
+			if len(result) == 1000 {
+				return nil, ErrInvalid
+			}
+			seen[scope] = true
+			result = append(result, scope)
+		}
+	}
+	return result, nil
 }
 
 func validateGrantTargets(add, revoke []GrantTarget) bool {
@@ -343,7 +383,7 @@ func resolveAndAuthorizeTargets(ctx context.Context, st Store, caller account.Pr
 }
 
 func (s Service) ChangeGrants(ctx context.Context, p account.Principal, subject, key string, in GrantChangesInput) (out Revision, err error) {
-	if _, e := account.Parse(subject); e != nil || !validateGrantTargets(in.Add, in.Revoke) || !validReason(in.Reason) || !validKey(key) {
+	if _, e := account.Parse(subject); e != nil || !validateGrantTargets(in.Add, in.Revoke) || !validKey(key) {
 		return out, ErrInvalid
 	}
 	if _, ok := validRevisionString(in.ExpectedRevision); !ok {
@@ -379,7 +419,7 @@ func (s Service) ChangeGrants(ctx context.Context, p account.Principal, subject,
 		if b != nil {
 			return json.Unmarshal(b, &out)
 		}
-		out, e = st.ApplyGrantChanges(ctx, subject, in.ExpectedRevision, in.Add, in.Revoke, p.Key(), in.Reason, at)
+		out, e = st.ApplyGrantChanges(ctx, subject, in.ExpectedRevision, in.Add, in.Revoke, p.Key(), at)
 		if e != nil {
 			return e
 		}
@@ -420,7 +460,7 @@ func previewItemConflict(effective Effective, expectedRevision string, add, revo
 
 func (s Service) BatchChangeGrants(ctx context.Context, p account.Principal, key string, in BatchGrantChangesInput) (BatchGrantChangesResult, error) {
 	out := BatchGrantChangesResult{DryRun: in.DryRun, Items: []BatchGrantChangeResultItem{}}
-	if !validReason(in.Reason) || len(in.Items) == 0 || len(in.Items) > 50 {
+	if len(in.Items) == 0 || len(in.Items) > 50 {
 		return out, ErrInvalid
 	}
 	if !in.DryRun && !validKey(key) {
@@ -549,7 +589,7 @@ func (s Service) BatchChangeGrants(ctx context.Context, p account.Principal, key
 			}
 			res.Adding = adding
 			res.Revoking = revoking
-			rev, applyErr := st.ApplyGrantChanges(ctx, item.Subject, item.ExpectedRevision, item.Add, item.Revoke, p.Key(), in.Reason, at)
+			rev, applyErr := st.ApplyGrantChanges(ctx, item.Subject, item.ExpectedRevision, item.Add, item.Revoke, p.Key(), at)
 			if errors.Is(applyErr, ErrConflict) {
 				targetEffective, effErr := st.Effective(ctx, item.Subject)
 				if effErr != nil {

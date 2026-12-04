@@ -153,7 +153,7 @@ func TestAuditProvidersAuthorizationBeforeReadAndRevokedPage(t *testing.T) {
 	if len(v.calls) != 0 {
 		t.Fatal("unauthorized source called")
 	}
-	_, err = s.Change(ctx, boss, delegate.Key(), "remove-provider-read", a.Mutation{RoleID: "read-audit", Scope: limited, ExpectedRevision: "1", Reason: "revoke"}, true)
+	_, err = s.Change(ctx, boss, delegate.Key(), "remove-provider-read", a.Mutation{RoleID: "read-audit", Scope: limited, ExpectedRevision: "1"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

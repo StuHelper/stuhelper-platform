@@ -152,9 +152,6 @@ type AdminAudit struct {
 	CreatedAt time.Time `json:"created_at"`
 	Id        string    `json:"id"`
 
-	// Reason 脱敏原因或原因码；原始记录未采集时为空。
-	Reason string `json:"reason"`
-
 	// Result success、denied、failed 或 unknown；不能从缺失字段推测成功。
 	Result string `json:"result"`
 
@@ -223,7 +220,6 @@ type AdminBatchGrantChangeResultItemStatus string
 type AdminBatchGrantChangesInput struct {
 	DryRun bool                        `json:"dry_run"`
 	Items  []AdminBatchGrantChangeItem `json:"items"`
-	Reason string                      `json:"reason"`
 }
 
 // AdminBatchGrantChangesResult defines model for AdminBatchGrantChangesResult.
@@ -237,8 +233,11 @@ type AdminEffective struct {
 	// AuthorizationMode platform_admin_all 表示被查询者是可信平台管理员，自动拥有任意能力及任意范围（含敏感能力）；explicit_grants 表示按 grants 显式授权。不得用 grants 是否为空判断平台管理员权限。
 	AuthorizationMode AdminEffectiveAuthorizationMode `json:"authorization_mode"`
 
-	// CanGrant 请求人可为被查询账号在查询范围内授予角色。提交时服务端检查选中的角色及其每项能力。
+	// CanGrant grant_scopes 非空时为 true。
 	CanGrant bool `json:"can_grant"`
+
+	// GrantScopes 服务端依据当前查询和授权管理权限计算的新授权范围。学校管理员可直接使用所属范围，平台管理员默认全站。提交变更时仍按选中角色和实际目标范围复核权限。
+	GrantScopes []AdminScope `json:"grant_scopes"`
 
 	// Grants 查询范围内的显式授权投影。同一角色的授权投影至相同范围时合并为一条。平台管理员的全部能力由 authorization_mode 表示。
 	Grants   []AdminEffectiveGrant `json:"grants"`
@@ -278,7 +277,6 @@ type AdminGrant struct {
 type AdminGrantChangesInput struct {
 	Add              []AdminGrantTarget `json:"add"`
 	ExpectedRevision string             `json:"expected_revision"`
-	Reason           string             `json:"reason"`
 	Revoke           []AdminGrantTarget `json:"revoke"`
 }
 
@@ -294,7 +292,6 @@ type AdminMissingReason string
 // AdminMutation defines model for AdminMutation.
 type AdminMutation struct {
 	ExpectedRevision string     `json:"expected_revision"`
-	Reason           string     `json:"reason"`
 	RoleId           string     `json:"role_id"`
 	Scope            AdminScope `json:"scope"`
 }
@@ -317,10 +314,24 @@ type AdminRole struct {
 	Name     string  `json:"name"`
 }
 
+// AdminRoleDefinition defines model for AdminRoleDefinition.
+type AdminRoleDefinition struct {
+	Capabilities []string `json:"capabilities"`
+
+	// CreatedAt 由服务端设置，创建角色时忽略。
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
+	// Id 可选的角色标识。省略时服务端生成稳定标识。
+	Id *string `json:"id,omitempty"`
+
+	// LabelKey 由服务端设置，创建角色时忽略。
+	LabelKey *string `json:"label_key,omitempty"`
+	Name     string  `json:"name"`
+}
+
 // AdminRoleInput defines model for AdminRoleInput.
 type AdminRoleInput struct {
-	Reason string    `json:"reason"`
-	Role   AdminRole `json:"role"`
+	Role AdminRoleDefinition `json:"role"`
 }
 
 // AdminRolePage defines model for AdminRolePage.
@@ -354,8 +365,13 @@ type ListAdministratorsParams struct {
 
 // GetAdminEffectiveParams defines parameters for GetAdminEffective.
 type GetAdminEffectiveParams struct {
+	// School 明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。
 	School *string `form:"school,omitempty" json:"school,omitempty"`
-	Group  *string `form:"group,omitempty" json:"group,omitempty"`
+
+	// Group 明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。
+	Group *string `form:"group,omitempty" json:"group,omitempty"`
+
+	// Module 明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。
 	Module *string `form:"module,omitempty" json:"module,omitempty"`
 }
 
@@ -507,7 +523,7 @@ type ClientInterface interface {
 
 	// GetAdminEffective performs a GET /api/v1/platform/admin/administrators/{subject}/effective (the `GetAdminEffective` operationId) request.
 	//
-	// 先检查查询者权限，再从可信身份接口读取被查询者的当前平台管理员身份。平台管理员返回 authorization_mode=platform_admin_all，表示全部能力及全部范围（含敏感能力）；其他管理员返回 explicit_grants 及查询范围内显式授权。查询他人需要该范围的 platform.authorization.read。修订号仅表示显式授权集合，不代表身份修订，客户端不能据此缓存平台管理员身份。
+	// 身份和授权实时核对。省略全部范围参数时，按查询者获准读取的范围返回授权。平台管理员默认全站。提供范围参数时，查询他人需拥有明确请求范围的 platform.authorization.read。authorization_mode 表示被查询者的当前身份，修订号仅记录显式授权。 范围投影超过 1,000 项时需缩小查询范围。
 	GetAdminEffective(ctx context.Context, subject string, params *GetAdminEffectiveParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ChangeAdminGrantsWithBody performs a POST /api/v1/platform/admin/administrators/{subject}/grant-changes (the `ChangeAdminGrants` operationId) request,
@@ -563,6 +579,11 @@ type ClientInterface interface {
 	// 按当前有效授权范围向已装配提供方读取并合并审计，时间、来源模块、记录 ID 均按降序排序。每页重新授权；游标绑定操作者、筛选条件、权限范围和提供方集合，并保留各提供方的快照。提供方失败返回部分结果及 missing_modules；缺失在同一分页过程中持续标记，恢复后须重新查询。默认查询全部已装配且获准的来源。旧版本游标不接受。.
 	ListPlatformOperations(ctx context.Context, params *ListPlatformOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListAdminRoleCapabilities performs a GET /api/v1/platform/admin/role-capabilities (the `ListAdminRoleCapabilities` operationId) request.
+	//
+	// 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。.
+	ListAdminRoleCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListAdminRoleTemplates performs a GET /api/v1/platform/admin/role-templates (the `ListAdminRoleTemplates` operationId) request.
 	//
 	// 六种初始模板仅提供建议能力，包含稳定国际化翻译键 label_key；不自动授权，不包含敏感能力。.
@@ -608,7 +629,7 @@ func (c *Client) ListAdministrators(ctx context.Context, params *ListAdministrat
 
 // GetAdminEffective performs a GET /api/v1/platform/admin/administrators/{subject}/effective (the `GetAdminEffective` operationId) request.
 //
-// 先检查查询者权限，再从可信身份接口读取被查询者的当前平台管理员身份。平台管理员返回 authorization_mode=platform_admin_all，表示全部能力及全部范围（含敏感能力）；其他管理员返回 explicit_grants 及查询范围内显式授权。查询他人需要该范围的 platform.authorization.read。修订号仅表示显式授权集合，不代表身份修订，客户端不能据此缓存平台管理员身份。
+// 身份和授权实时核对。省略全部范围参数时，按查询者获准读取的范围返回授权。平台管理员默认全站。提供范围参数时，查询他人需拥有明确请求范围的 platform.authorization.read。authorization_mode 表示被查询者的当前身份，修订号仅记录显式授权。 范围投影超过 1,000 项时需缩小查询范围。
 func (c *Client) GetAdminEffective(ctx context.Context, subject string, params *GetAdminEffectiveParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAdminEffectiveRequest(c.Server, subject, params)
 	if err != nil {
@@ -754,6 +775,21 @@ func (c *Client) BatchChangeAdminGrants(ctx context.Context, params *BatchChange
 // 按当前有效授权范围向已装配提供方读取并合并审计，时间、来源模块、记录 ID 均按降序排序。每页重新授权；游标绑定操作者、筛选条件、权限范围和提供方集合，并保留各提供方的快照。提供方失败返回部分结果及 missing_modules；缺失在同一分页过程中持续标记，恢复后须重新查询。默认查询全部已装配且获准的来源。旧版本游标不接受。.
 func (c *Client) ListPlatformOperations(ctx context.Context, params *ListPlatformOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListPlatformOperationsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAdminRoleCapabilities performs a GET /api/v1/platform/admin/role-capabilities (the `ListAdminRoleCapabilities` operationId) request.
+//
+// 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。.
+func (c *Client) ListAdminRoleCapabilities(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAdminRoleCapabilitiesRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -1461,6 +1497,33 @@ func NewListPlatformOperationsRequest(server string, params *ListPlatformOperati
 	return req, nil
 }
 
+// NewListAdminRoleCapabilitiesRequest constructs an http.Request for the ListAdminRoleCapabilities method
+func NewListAdminRoleCapabilitiesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/platform/admin/role-capabilities")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListAdminRoleTemplatesRequest constructs an http.Request for the ListAdminRoleTemplates method
 func NewListAdminRoleTemplatesRequest(server string) (*http.Request, error) {
 	var err error
@@ -1718,7 +1781,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetAdminEffectiveWithResponse performs a GET /api/v1/platform/admin/administrators/{subject}/effective (the `GetAdminEffective` operationId) request.
 	//
-	// 先检查查询者权限，再从可信身份接口读取被查询者的当前平台管理员身份。平台管理员返回 authorization_mode=platform_admin_all，表示全部能力及全部范围（含敏感能力）；其他管理员返回 explicit_grants 及查询范围内显式授权。查询他人需要该范围的 platform.authorization.read。修订号仅表示显式授权集合，不代表身份修订，客户端不能据此缓存平台管理员身份。
+	// 身份和授权实时核对。省略全部范围参数时，按查询者获准读取的范围返回授权。平台管理员默认全站。提供范围参数时，查询他人需拥有明确请求范围的 platform.authorization.read。authorization_mode 表示被查询者的当前身份，修订号仅记录显式授权。 范围投影超过 1,000 项时需缩小查询范围。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	GetAdminEffectiveWithResponse(ctx context.Context, subject string, params *GetAdminEffectiveParams, reqEditors ...RequestEditorFn) (*GetAdminEffectiveResponse, error)
@@ -1785,6 +1848,13 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns a wrapper object for the known response body format(s).
 	ListPlatformOperationsWithResponse(ctx context.Context, params *ListPlatformOperationsParams, reqEditors ...RequestEditorFn) (*ListPlatformOperationsResponse, error)
+
+	// ListAdminRoleCapabilitiesWithResponse performs a GET /api/v1/platform/admin/role-capabilities (the `ListAdminRoleCapabilities` operationId) request.
+	//
+	// 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	ListAdminRoleCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAdminRoleCapabilitiesResponse, error)
 
 	// ListAdminRoleTemplatesWithResponse performs a GET /api/v1/platform/admin/role-templates (the `ListAdminRoleTemplates` operationId) request.
 	//
@@ -2382,6 +2452,68 @@ func (r ListPlatformOperationsResponse) ContentType() string {
 	return ""
 }
 
+type ListAdminRoleCapabilitiesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]string
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *AdminError
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *AdminError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *AdminError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAdminRoleCapabilitiesResponse) GetJSON200() *[]string {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListAdminRoleCapabilitiesResponse) GetJSON401() *AdminError {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListAdminRoleCapabilitiesResponse) GetJSON403() *AdminError {
+	return r.JSON403
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ListAdminRoleCapabilitiesResponse) GetJSON503() *AdminError {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAdminRoleCapabilitiesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAdminRoleCapabilitiesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAdminRoleCapabilitiesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAdminRoleCapabilitiesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListAdminRoleTemplatesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2715,7 +2847,7 @@ func (c *ClientWithResponses) ListAdministratorsWithResponse(ctx context.Context
 
 // GetAdminEffectiveWithResponse performs a GET /api/v1/platform/admin/administrators/{subject}/effective (the `GetAdminEffective` operationId) request.
 //
-// 先检查查询者权限，再从可信身份接口读取被查询者的当前平台管理员身份。平台管理员返回 authorization_mode=platform_admin_all，表示全部能力及全部范围（含敏感能力）；其他管理员返回 explicit_grants 及查询范围内显式授权。查询他人需要该范围的 platform.authorization.read。修订号仅表示显式授权集合，不代表身份修订，客户端不能据此缓存平台管理员身份。
+// 身份和授权实时核对。省略全部范围参数时，按查询者获准读取的范围返回授权。平台管理员默认全站。提供范围参数时，查询他人需拥有明确请求范围的 platform.authorization.read。authorization_mode 表示被查询者的当前身份，修订号仅记录显式授权。 范围投影超过 1,000 项时需缩小查询范围。
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) GetAdminEffectiveWithResponse(ctx context.Context, subject string, params *GetAdminEffectiveParams, reqEditors ...RequestEditorFn) (*GetAdminEffectiveResponse, error) {
@@ -2841,6 +2973,19 @@ func (c *ClientWithResponses) ListPlatformOperationsWithResponse(ctx context.Con
 		return nil, err
 	}
 	return ParseListPlatformOperationsResponse(rsp)
+}
+
+// ListAdminRoleCapabilitiesWithResponse performs a GET /api/v1/platform/admin/role-capabilities (the `ListAdminRoleCapabilities` operationId) request.
+//
+// 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) ListAdminRoleCapabilitiesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAdminRoleCapabilitiesResponse, error) {
+	rsp, err := c.ListAdminRoleCapabilities(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAdminRoleCapabilitiesResponse(rsp)
 }
 
 // ListAdminRoleTemplatesWithResponse performs a GET /api/v1/platform/admin/role-templates (the `ListAdminRoleTemplates` operationId) request.
@@ -3350,6 +3495,53 @@ func ParseListPlatformOperationsResponse(rsp *http.Response) (*ListPlatformOpera
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAdminRoleCapabilitiesResponse parses an HTTP response from a ListAdminRoleCapabilitiesWithResponse call
+func ParseListAdminRoleCapabilitiesResponse(rsp *http.Response) (*ListAdminRoleCapabilitiesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAdminRoleCapabilitiesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []string
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest AdminError
