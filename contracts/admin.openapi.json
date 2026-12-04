@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "StuHelper platform administration",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "description": "platform 管理授权与跨模块操作记录汇总。原始审计由各模块拥有；只返回脱敏摘要，不包含认证材料或交易载荷。"
   },
   "paths": {
@@ -1621,6 +1621,16 @@
           "revision": {
             "type": "string",
             "description": "授权变更后的修订号。"
+          },
+          "actor_label": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "已返回审计记录的操作者昵称或公开短 ID。仅在能安全匹配到当前账号资料时返回。"
+          },
+          "target_label": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "已返回审计记录的账号对象昵称或公开短 ID。仅在能安全匹配到当前账号资料时返回。"
           }
         },
         "required": [

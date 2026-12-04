@@ -252,6 +252,10 @@ export interface components {
             role_id?: string;
             /** @description 授权变更后的修订号。 */
             revision?: string;
+            /** @description 已返回审计记录的操作者昵称或公开短 ID。仅在能安全匹配到当前账号资料时返回。 */
+            actor_label?: string;
+            /** @description 已返回审计记录的账号对象昵称或公开短 ID。仅在能安全匹配到当前账号资料时返回。 */
+            target_label?: string;
         };
         AdminAuditPage: {
             /**

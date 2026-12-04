@@ -192,17 +192,19 @@ type Revision struct {
 	Revision string `json:"revision"`
 }
 type Record struct {
-	RoleID    string    `json:"role_id,omitempty"`
-	Revision  string    `json:"revision,omitempty"`
-	ID        string    `json:"id"`
-	Source    string    `json:"source"`
-	Actor     string    `json:"actor"`
-	Action    string    `json:"action"`
-	Target    string    `json:"target"`
-	Scope     Scope     `json:"scope"`
-	Reason    string    `json:"-"`
-	Result    string    `json:"result"`
-	CreatedAt time.Time `json:"created_at"`
+	RoleID      string    `json:"role_id,omitempty"`
+	Revision    string    `json:"revision,omitempty"`
+	ID          string    `json:"id"`
+	Source      string    `json:"source"`
+	Actor       string    `json:"actor"`
+	ActorLabel  string    `json:"actor_label,omitempty"`
+	Action      string    `json:"action"`
+	Target      string    `json:"target"`
+	TargetLabel string    `json:"target_label,omitempty"`
+	Scope       Scope     `json:"scope"`
+	Reason      string    `json:"-"`
+	Result      string    `json:"result"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 type MissingReason string
 

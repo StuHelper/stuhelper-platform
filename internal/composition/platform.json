@@ -68,6 +68,7 @@
         "postgres/admin_platform_test.go#TestPlatformEffectiveModeUsesCurrentTargetIdentity"
       ],
       "AO-06": [
+        "postgres/audit_test.go#TestAuditLabelsOnlyReadAccountsOnAuthorizedPage",
         "postgres/audit_test.go#TestAuditPartialResultsStayMarkedAndRejectBadProvider",
         "postgres/audit_test.go#TestAuditHTTPGeneratedClientPartialResponse"
       ],
