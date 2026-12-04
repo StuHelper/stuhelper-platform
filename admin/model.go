@@ -85,8 +85,7 @@ type RoleQuery struct {
 	Limit      int
 }
 type RoleInput struct {
-	Role   Role   `json:"role"`
-	Reason string `json:"reason"`
+	Role Role `json:"role"`
 }
 type Grant struct {
 	Role  Role  `json:"role"`
@@ -100,7 +99,6 @@ type GrantChangesInput struct {
 	Add              []GrantTarget `json:"add"`
 	Revoke           []GrantTarget `json:"revoke"`
 	ExpectedRevision string        `json:"expected_revision"`
-	Reason           string        `json:"reason"`
 }
 type BatchItemStatus string
 
@@ -120,7 +118,6 @@ type BatchGrantChangeItem struct {
 }
 type BatchGrantChangesInput struct {
 	DryRun bool                   `json:"dry_run"`
-	Reason string                 `json:"reason"`
 	Items  []BatchGrantChangeItem `json:"items"`
 }
 type BatchGrantChangeResultItem struct {
@@ -182,6 +179,7 @@ type EffectiveAuthorization struct {
 	Subject           string            `json:"subject"`
 	Revision          string            `json:"revision"`
 	Grants            []EffectiveGrant  `json:"grants"`
+	GrantScopes       []Scope           `json:"grant_scopes"`
 	CanGrant          bool              `json:"can_grant"`
 }
 
@@ -189,7 +187,6 @@ type Mutation struct {
 	RoleID           string `json:"role_id"`
 	Scope            Scope  `json:"scope"`
 	ExpectedRevision string `json:"expected_revision"`
-	Reason           string `json:"reason"`
 }
 type Revision struct {
 	Revision string `json:"revision"`
@@ -203,7 +200,7 @@ type Record struct {
 	Action    string    `json:"action"`
 	Target    string    `json:"target"`
 	Scope     Scope     `json:"scope"`
-	Reason    string    `json:"reason"`
+	Reason    string    `json:"-"`
 	Result    string    `json:"result"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -247,7 +244,7 @@ type Store interface {
 	ListAdministrators(context.Context, AdministratorQuery) ([]AdministratorSummary, error)
 	CreateRole(context.Context, Role) error
 	Change(context.Context, string, Mutation, bool) (Revision, error)
-	ApplyGrantChanges(context.Context, string, string, []GrantTarget, []GrantTarget, string, string, time.Time) (Revision, error)
+	ApplyGrantChanges(context.Context, string, string, []GrantTarget, []GrantTarget, string, time.Time) (Revision, error)
 	Record(context.Context, Record) error
 	Replay(context.Context, string, string, string, time.Time) ([]byte, error)
 	SaveReplay(context.Context, string, string, string, []byte, time.Time) error
@@ -288,8 +285,8 @@ func validKey(key string) bool {
 func validCapability(c string) bool {
 	return len(c) <= 128 && capabilityIdentifier.MatchString(c)
 }
-func validRole(r Role) bool {
-	if !identifier.MatchString(r.ID) || !nonBlank(r.Name, 128) || (r.LabelKey != "" && !clean(r.LabelKey, 128)) || len(r.Capabilities) == 0 || len(r.Capabilities) > 64 {
+func validRoleDefinition(r Role) bool {
+	if (r.ID != "" && !identifier.MatchString(r.ID)) || !nonBlank(r.Name, 128) || (r.LabelKey != "" && !clean(r.LabelKey, 128)) || len(r.Capabilities) == 0 || len(r.Capabilities) > 64 {
 		return false
 	}
 	seen := map[string]bool{}

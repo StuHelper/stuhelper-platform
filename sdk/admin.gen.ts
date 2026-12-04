@@ -81,7 +81,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description 先检查查询者权限，再从可信身份接口读取被查询者的当前平台管理员身份。平台管理员返回 authorization_mode=platform_admin_all，表示全部能力及全部范围（含敏感能力）；其他管理员返回 explicit_grants 及查询范围内显式授权。查询他人需要该范围的 platform.authorization.read。修订号仅表示显式授权集合，不代表身份修订，客户端不能据此缓存平台管理员身份。 */
+        /** @description 身份和授权实时核对。省略全部范围参数时，按查询者获准读取的范围返回授权。平台管理员默认全站。提供范围参数时，查询他人需拥有明确请求范围的 platform.authorization.read。authorization_mode 表示被查询者的当前身份，修订号仅记录显式授权。 范围投影超过 1,000 项时需缩小查询范围。 */
         get: operations["getAdminEffective"];
         put?: never;
         post?: never;
@@ -159,6 +159,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/admin/role-capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。 */
+        get: operations["listAdminRoleCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -184,8 +201,7 @@ export interface components {
             created_at?: string;
         };
         AdminRoleInput: {
-            role: components["schemas"]["AdminRole"];
-            reason: string;
+            role: components["schemas"]["AdminRoleDefinition"];
         };
         AdminGrant: {
             role: components["schemas"]["AdminRole"];
@@ -202,19 +218,20 @@ export interface components {
             revision: string;
             /** @description 查询范围内的显式授权投影。同一角色的授权投影至相同范围时合并为一条。平台管理员的全部能力由 authorization_mode 表示。 */
             grants: components["schemas"]["AdminEffectiveGrant"][];
-            /** @description 请求人可为被查询账号在查询范围内授予角色。提交时服务端检查选中的角色及其每项能力。 */
+            /** @description grant_scopes 非空时为 true。 */
             can_grant: boolean;
             /**
              * @description platform_admin_all 表示被查询者是可信平台管理员，自动拥有任意能力及任意范围（含敏感能力）；explicit_grants 表示按 grants 显式授权。不得用 grants 是否为空判断平台管理员权限。
              * @enum {string}
              */
             authorization_mode: "platform_admin_all" | "explicit_grants";
+            /** @description 服务端依据当前查询和授权管理权限计算的新授权范围。学校管理员可直接使用所属范围，平台管理员默认全站。提交变更时仍按选中角色和实际目标范围复核权限。 */
+            grant_scopes: components["schemas"]["AdminScope"][];
         };
         AdminMutation: {
             role_id: string;
             scope: components["schemas"]["AdminScope"];
             expected_revision: string;
-            reason: string;
         };
         AdminRevision: {
             revision: string;
@@ -227,8 +244,6 @@ export interface components {
             action: string;
             target: string;
             scope: components["schemas"]["AdminScope"];
-            /** @description 脱敏原因或原因码；原始记录未采集时为空。 */
-            reason: string;
             /** @description success、denied、failed 或 unknown；不能从缺失字段推测成功。 */
             result: string;
             /** Format: date-time */
@@ -289,7 +304,6 @@ export interface components {
             add: components["schemas"]["AdminGrantTarget"][];
             revoke: components["schemas"]["AdminGrantTarget"][];
             expected_revision: string;
-            reason: string;
         };
         AdminBatchGrantChangeItem: {
             /** @description account.Principal.Key() 编码的 issuer 与 subject。 */
@@ -315,8 +329,20 @@ export interface components {
         };
         AdminBatchGrantChangesInput: {
             dry_run: boolean;
-            reason: string;
             items: components["schemas"]["AdminBatchGrantChangeItem"][];
+        };
+        AdminRoleDefinition: {
+            /** @description 可选的角色标识。省略时服务端生成稳定标识。 */
+            id?: string;
+            name: string;
+            capabilities: string[];
+            /** @description 由服务端设置，创建角色时忽略。 */
+            label_key?: string;
+            /**
+             * Format: date-time
+             * @description 由服务端设置，创建角色时忽略。
+             */
+            created_at?: string;
         };
     };
     responses: never;
@@ -786,8 +812,11 @@ export interface operations {
     getAdminEffective: {
         parameters: {
             query?: {
+                /** @description 明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。 */
                 school?: string;
+                /** @description 明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。 */
                 group?: string;
+                /** @description 明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。 */
                 module?: string;
             };
             header?: never;
@@ -1150,6 +1179,53 @@ export interface operations {
             };
             /** @description 幂等请求摘要冲突 */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description 身份或数据库不可用 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+        };
+    };
+    listAdminRoleCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 宿主当前注册的角色能力。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+            /** @description 未登录 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description 能力或范围不足 */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

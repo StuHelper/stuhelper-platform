@@ -164,7 +164,7 @@ func TestChangeLoadsDelegatorEffectiveGrantsOnceAndRejectsMalformedInputs(t *tes
 	}
 
 	if _, err := svc.Change(ctx, delegate, member.Key(), "key-1", a.Mutation{
-		RoleID: "bundle", Scope: scope, ExpectedRevision: "0", Reason: "delegate bundle",
+		RoleID: "bundle", Scope: scope, ExpectedRevision: "0",
 	}, false); err != nil {
 		t.Fatalf("Change failed: %v", err)
 	}
@@ -172,33 +172,26 @@ func TestChangeLoadsDelegatorEffectiveGrantsOnceAndRejectsMalformedInputs(t *tes
 		t.Fatalf("expected 1 Effective lookup for delegator, got %d (N+1)", repo.effectiveCalls)
 	}
 
-	// A-15 & A-16: reject whitespace-only reason/name, trailing-space scope, whitespace key, and malformed capabilities.
+	// A-15 & A-16: reject whitespace-only name, trailing-space scope, whitespace key, and malformed capabilities.
 	for _, badCap := range []string{"platform", "platform.", ".read", "a..b", "a.-b"} {
 		if _, err := svc.CreateRole(ctx, boss, "role-bad", a.RoleInput{
-			Role:   a.Role{ID: "bad", Name: "Bad", Capabilities: []string{badCap}},
-			Reason: "test",
+			Role: a.Role{ID: "bad", Name: "Bad", Capabilities: []string{badCap}},
 		}); !errors.Is(err, a.ErrInvalid) {
 			t.Fatalf("capability %q should fail with ErrInvalid, got %v", badCap, err)
 		}
 	}
 	if _, err := svc.CreateRole(ctx, boss, "role-blank-name", a.RoleInput{
-		Role:   a.Role{ID: "valid", Name: "   ", Capabilities: []string{"resources.manage"}},
-		Reason: "test",
+		Role: a.Role{ID: "valid", Name: "   ", Capabilities: []string{"resources.manage"}},
 	}); !errors.Is(err, a.ErrInvalid) {
 		t.Fatalf("blank role Name accepted: %v", err)
 	}
-	if _, err := svc.Change(ctx, boss, member.Key(), "key-blank-reason", a.Mutation{
-		RoleID: "bundle", Scope: scope, ExpectedRevision: "0", Reason: "   ",
-	}, false); !errors.Is(err, a.ErrInvalid) {
-		t.Fatalf("blank Reason accepted: %v", err)
-	}
 	if _, err := svc.Change(ctx, boss, member.Key(), "   ", a.Mutation{
-		RoleID: "bundle", Scope: scope, ExpectedRevision: "0", Reason: "valid",
+		RoleID: "bundle", Scope: scope, ExpectedRevision: "0",
 	}, false); !errors.Is(err, a.ErrInvalid) {
 		t.Fatalf("blank Idempotency-Key accepted: %v", err)
 	}
 	if _, err := svc.Change(ctx, boss, member.Key(), "key-space-scope", a.Mutation{
-		RoleID: "bundle", Scope: a.Scope{School: "buaa ", Group: "*", Module: "*"}, ExpectedRevision: "0", Reason: "valid",
+		RoleID: "bundle", Scope: a.Scope{School: "buaa ", Group: "*", Module: "*"}, ExpectedRevision: "0",
 	}, false); !errors.Is(err, a.ErrInvalid) {
 		t.Fatalf("trailing-space Scope accepted: %v", err)
 	}

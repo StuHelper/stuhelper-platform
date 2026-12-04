@@ -42,6 +42,7 @@ scenario_tests:
     - postgres/admin_test.go#TestAdminAO01AO04ScopeAndSeparateCapabilities
     - postgres/admin_test.go#TestAdminDelegationSelfEscalationAndImmediateRevocation
   AO-02:
+    - postgres/admin_governance_test.go#TestRoleCreationGeneratesStableIdentifierAndAudit
     - postgres/admin_test.go#TestAdminAO02ConcurrentRevisionUniquenessAndReplay
     - postgres/admin_test.go#TestAdminHTTPAuthenticationValidationAndConflict
     - postgres/admin_test.go#TestAdminReplayExpiryRevokedTargetAndHTTPBoundaries

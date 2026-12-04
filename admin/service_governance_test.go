@@ -154,8 +154,7 @@ func TestInMemoryAdminServiceAuthorizationDelegationAndReplay(t *testing.T) {
 
 	// Non-platform admin cannot create roles.
 	if _, err := svc.CreateRole(ctx, delegator, "r1", admin.RoleInput{
-		Role:   admin.Role{ID: "res", Name: "资料", Capabilities: []string{"resources.manage"}},
-		Reason: "unauthorized",
+		Role: admin.Role{ID: "res", Name: "资料", Capabilities: []string{"resources.manage"}},
 	}); !errors.Is(err, admin.ErrForbidden) {
 		t.Fatalf("expected ErrForbidden, got %v", err)
 	}
@@ -165,7 +164,7 @@ func TestInMemoryAdminServiceAuthorizationDelegationAndReplay(t *testing.T) {
 		{ID: "res", Name: "资料", Capabilities: []string{"resources.manage"}},
 		{ID: "plat", Name: "平台", Capabilities: []string{"platform.modules"}},
 	} {
-		if _, err := svc.CreateRole(ctx, boss, "create-"+r.ID, admin.RoleInput{Role: r, Reason: "init"}); err != nil {
+		if _, err := svc.CreateRole(ctx, boss, "create-"+r.ID, admin.RoleInput{Role: r}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,7 +174,6 @@ func TestInMemoryAdminServiceAuthorizationDelegationAndReplay(t *testing.T) {
 		RoleID:           "delegator",
 		Scope:            buaaRes,
 		ExpectedRevision: "0",
-		Reason:           "grant delegator",
 	}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +183,6 @@ func TestInMemoryAdminServiceAuthorizationDelegationAndReplay(t *testing.T) {
 		RoleID:           "plat",
 		Scope:            buaaRes,
 		ExpectedRevision: "0",
-		Reason:           "escalate",
 	}, false); !errors.Is(err, admin.ErrForbidden) {
 		t.Fatalf("expected ErrForbidden delegating platform.*, got %v", err)
 	}
@@ -193,7 +190,6 @@ func TestInMemoryAdminServiceAuthorizationDelegationAndReplay(t *testing.T) {
 		RoleID:           "res",
 		Scope:            buaaRes,
 		ExpectedRevision: "1",
-		Reason:           "self",
 	}, false); !errors.Is(err, admin.ErrForbidden) {
 		t.Fatalf("expected ErrForbidden self-granting, got %v", err)
 	}
@@ -203,7 +199,6 @@ func TestInMemoryAdminServiceAuthorizationDelegationAndReplay(t *testing.T) {
 		RoleID:           "res",
 		Scope:            buaaRes,
 		ExpectedRevision: "0",
-		Reason:           "assign operator",
 	}, false)
 	if err != nil || rev.Revision != "1" {
 		t.Fatalf("delegation failed: %+v, err=%v", rev, err)
@@ -212,7 +207,6 @@ func TestInMemoryAdminServiceAuthorizationDelegationAndReplay(t *testing.T) {
 		RoleID:           "res",
 		Scope:            buaaRes,
 		ExpectedRevision: "0",
-		Reason:           "assign operator",
 	}, false)
 	if err != nil || replay.Revision != "1" {
 		t.Fatalf("replay failed: %+v, err=%v", replay, err)
@@ -235,6 +229,6 @@ func (*memStore) ListAdministrators(context.Context, admin.AdministratorQuery) (
 	return nil, admin.ErrUnavailable
 }
 
-func (*memStore) ApplyGrantChanges(context.Context, string, string, []admin.GrantTarget, []admin.GrantTarget, string, string, time.Time) (admin.Revision, error) {
+func (*memStore) ApplyGrantChanges(context.Context, string, string, []admin.GrantTarget, []admin.GrantTarget, string, time.Time) (admin.Revision, error) {
 	return admin.Revision{}, admin.ErrUnavailable
 }
