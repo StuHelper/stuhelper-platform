@@ -28,6 +28,8 @@ var routePatterns = []string{
 	"POST /administrators/{subject}/grant-changes",
 	"POST /batch-grant-changes",
 	"GET /operations",
+	"GET /ops-alert-policy",
+	"PUT /ops-alert-policy",
 }
 
 type Handler struct {
@@ -71,11 +73,15 @@ func (h Handler) Routes() []transport.Route {
 	out := make([]transport.Route, 0, len(routePatterns))
 	for _, pattern := range routePatterns {
 		method, path := split(pattern)
+		capability := "platform.modules"
+		if path == "/ops-alert-policy" {
+			capability = a.OpsAlertPolicyCapability
+		}
 		out = append(out, transport.Route{
 			Method:          method,
 			Path:            "/api/v1/platform/admin" + path,
 			Module:          "platform",
-			Capability:      "platform.modules",
+			Capability:      capability,
 			Access:          transport.Public,
 			UnavailableCode: a.ErrUnavailable.Error(),
 			Handler:         mux,
@@ -166,6 +172,21 @@ func (h Handler) serve(w http.ResponseWriter, r *http.Request) {
 	var out any
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
+	case r.URL.Path == OpsAlertAdminPath && read:
+		out, err = h.Service.OpsAlertPolicy(r.Context(), p)
+	case r.URL.Path == OpsAlertAdminPath && r.Method == http.MethodPut:
+		var wire struct {
+			Revision        *int64 `json:"revision"`
+			CooldownSeconds int    `json:"cooldown_seconds"`
+		}
+		if err = decode(w, r, &wire); err == nil {
+			if wire.Revision == nil {
+				err = a.ErrInvalid
+			} else {
+				in := a.OpsAlertPolicyWrite{Revision: *wire.Revision, CooldownSeconds: wire.CooldownSeconds}
+				out, err = h.Service.ReplaceOpsAlertPolicy(r.Context(), p, r.Header.Get("Idempotency-Key"), in)
+			}
+		}
 	case r.URL.Path == "/api/v1/platform/admin/role-templates":
 		// Templates disclose only public suggestions, but still require a live identity.
 		out, err = h.Service.Templates(r.Context(), p)

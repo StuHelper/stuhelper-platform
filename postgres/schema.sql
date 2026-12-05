@@ -92,3 +92,20 @@ UPDATE platform.eligibility_revisions SET revision=revision+1 WHERE school IN (S
 
 -- +migration 8
 ALTER TABLE platform.eligibility_rules ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1 CHECK(revision>0);
+
+-- +migration 9
+CREATE TABLE platform.ops_alert_policy_revisions(
+ revision bigint PRIMARY KEY CHECK(revision BETWEEN 1 AND 9007199254740991),
+ cooldown_seconds integer NOT NULL CHECK(cooldown_seconds BETWEEN 60 AND 86400)
+);
+CREATE TABLE platform.ops_alert_policy_outbox(
+ revision bigint PRIMARY KEY REFERENCES platform.ops_alert_policy_revisions(revision),
+ event_id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+ created_at timestamptz NOT NULL
+);
+CREATE TABLE platform.ops_alert_policy_receipts(
+ executor text PRIMARY KEY CHECK(executor COLLATE "C" ~ '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$'),
+ applied_revision bigint NOT NULL CHECK(applied_revision BETWEEN 0 AND 9007199254740991),
+ reported_at timestamptz NOT NULL
+);
+REVOKE ALL ON platform.ops_alert_policy_revisions,platform.ops_alert_policy_outbox,platform.ops_alert_policy_receipts FROM PUBLIC;

@@ -23,6 +23,7 @@ type Service struct {
 	AuditLabels func(context.Context, []account.Principal) (map[account.Principal]string, error)
 	// CapabilityCatalog lists the capabilities registered by the host for role creation.
 	CapabilityCatalog func(context.Context) ([]string, error)
+	OpsAlertExecutors []string
 	Repo              Repository
 	Identity          Identity
 	Now               func() time.Time

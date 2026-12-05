@@ -263,6 +263,16 @@ const runtimePrivilegeCheckSQL = `SELECT
   AND has_table_privilege(current_user,'platform.audit_snapshots','INSERT')
   AND has_table_privilege(current_user,'platform.audit_snapshots','UPDATE')
   AND has_table_privilege(current_user,'platform.audit_snapshots','DELETE')
+  AND has_table_privilege(current_user,'platform.ops_alert_policy_revisions','SELECT')
+  AND has_table_privilege(current_user,'platform.ops_alert_policy_revisions','INSERT')
+  AND NOT has_table_privilege(current_user,'platform.ops_alert_policy_revisions','UPDATE,DELETE,TRUNCATE')
+  AND has_table_privilege(current_user,'platform.ops_alert_policy_outbox','SELECT')
+  AND has_table_privilege(current_user,'platform.ops_alert_policy_outbox','INSERT')
+  AND NOT has_table_privilege(current_user,'platform.ops_alert_policy_outbox','UPDATE,DELETE,TRUNCATE')
+  AND has_table_privilege(current_user,'platform.ops_alert_policy_receipts','SELECT')
+  AND has_table_privilege(current_user,'platform.ops_alert_policy_receipts','INSERT')
+  AND has_table_privilege(current_user,'platform.ops_alert_policy_receipts','UPDATE')
+  AND NOT has_table_privilege(current_user,'platform.ops_alert_policy_receipts','DELETE,TRUNCATE')
   AND has_sequence_privilege(current_user,'platform.audit_snapshot_slot','USAGE'))
 FROM pg_roles WHERE rolname=current_user`
 

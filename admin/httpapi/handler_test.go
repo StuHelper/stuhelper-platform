@@ -68,7 +68,7 @@ func TestAdminRouteAndDependencyFailuresMatchContract(t *testing.T) {
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			registry, err := module.New([]module.Definition{{Descriptor: module.Descriptor{
-				ID: "platform", Version: "development", API: 1, Capabilities: []string{"platform.modules"},
+				ID: "platform", Version: "development", API: 1, Capabilities: []string{"platform.modules", admin.OpsAlertPolicyCapability},
 			}}}, check.enabled)
 			if err != nil {
 				t.Fatal(err)
