@@ -74,7 +74,7 @@ func TestPublicFrameworkAndUnavailableIdentity(t *testing.T) {
 			if err = json.NewDecoder(response.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
-			if !body.ApiVersion.Valid() || len(body.Capabilities) != 2 {
+			if !body.ApiVersion.Valid() || !slices.Equal(body.Capabilities, []string{"platform.modules", "platform.ops-alert-policy.manage", "platform.status"}) {
 				t.Fatal(body)
 			}
 		}
@@ -173,7 +173,7 @@ func TestCapabilityEndpointRejectsIncompleteProbeAndRecovers(t *testing.T) {
 	stalled.Store(false)
 	var capabilities gen.Capabilities
 	status = get("/api/v1/system/capabilities", &capabilities)
-	want := []string{"platform.modules", "platform.status", "z-healthy.read"}
+	want := []string{"platform.modules", "platform.ops-alert-policy.manage", "platform.status", "z-healthy.read"}
 	if status != http.StatusOK || !slices.Equal(capabilities.Capabilities, want) {
 		t.Fatalf("resolved capability probe returned %d: %+v", status, capabilities)
 	}

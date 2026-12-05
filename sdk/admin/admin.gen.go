@@ -358,6 +358,44 @@ type AdminScope struct {
 	School string `json:"school"`
 }
 
+// OpsAlertPolicy defines model for OpsAlertPolicy.
+type OpsAlertPolicy struct {
+	// CooldownSeconds Cooldown in seconds for repeated delivery of the same alert.
+	CooldownSeconds *int64 `json:"cooldown_seconds,omitempty"`
+
+	// Revision Current policy revision. Zero represents the unpublished deployment baseline.
+	Revision int64 `json:"revision"`
+}
+
+// OpsAlertPolicyReceipt defines model for OpsAlertPolicyReceipt.
+type OpsAlertPolicyReceipt struct {
+	// AppliedRevision Current policy revision. Zero represents the unpublished deployment baseline.
+	AppliedRevision int64      `json:"applied_revision"`
+	Executor        string     `json:"executor"`
+	ReportedAt      *time.Time `json:"reported_at,omitempty"`
+}
+
+// OpsAlertPolicyReceiptInput defines model for OpsAlertPolicyReceiptInput.
+type OpsAlertPolicyReceiptInput struct {
+	// Revision Current policy revision. Zero represents the unpublished deployment baseline.
+	Revision int64 `json:"revision"`
+}
+
+// OpsAlertPolicyStatus defines model for OpsAlertPolicyStatus.
+type OpsAlertPolicyStatus struct {
+	Executors []OpsAlertPolicyReceipt `json:"executors"`
+	Policy    OpsAlertPolicy          `json:"policy"`
+}
+
+// OpsAlertPolicyWrite defines model for OpsAlertPolicyWrite.
+type OpsAlertPolicyWrite struct {
+	// CooldownSeconds Cooldown in seconds for repeated delivery of the same alert.
+	CooldownSeconds int64 `json:"cooldown_seconds"`
+
+	// Revision Current policy revision. Zero represents the unpublished deployment baseline.
+	Revision int64 `json:"revision"`
+}
+
 // ListAdministratorsParams defines parameters for ListAdministrators.
 type ListAdministratorsParams struct {
 	School     *string `form:"school,omitempty" json:"school,omitempty"`
@@ -419,6 +457,11 @@ type ListPlatformOperationsParams struct {
 	Sources *[]string `form:"sources,omitempty" json:"sources,omitempty"`
 }
 
+// ReplaceOpsAlertPolicyParams defines parameters for ReplaceOpsAlertPolicy.
+type ReplaceOpsAlertPolicyParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // ListAdminRolesParams defines parameters for ListAdminRoles.
 type ListAdminRolesParams struct {
 	// Keyword 在角色 ID 和名称中匹配不区分大小写的字面子串。
@@ -445,8 +488,14 @@ type GrantAdminRoleJSONRequestBody = AdminMutation
 // BatchChangeAdminGrantsJSONRequestBody defines body for BatchChangeAdminGrants for application/json ContentType.
 type BatchChangeAdminGrantsJSONRequestBody = AdminBatchGrantChangesInput
 
+// ReplaceOpsAlertPolicyJSONRequestBody defines body for ReplaceOpsAlertPolicy for application/json ContentType.
+type ReplaceOpsAlertPolicyJSONRequestBody = OpsAlertPolicyWrite
+
 // CreateAdminRoleJSONRequestBody defines body for CreateAdminRole for application/json ContentType.
 type CreateAdminRoleJSONRequestBody = AdminRoleInput
+
+// AcknowledgeOpsAlertPolicyJSONRequestBody defines body for AcknowledgeOpsAlertPolicy for application/json ContentType.
+type AcknowledgeOpsAlertPolicyJSONRequestBody = OpsAlertPolicyReceiptInput
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -585,6 +634,31 @@ type ClientInterface interface {
 	// 按当前有效授权范围向已装配提供方读取并合并审计，时间、来源模块、记录 ID 均按降序排序。每页重新授权；游标绑定操作者、筛选条件、权限范围和提供方集合，并保留各提供方的快照。提供方失败返回部分结果及 missing_modules；缺失在同一分页过程中持续标记，恢复后须重新查询。默认查询全部已装配且获准的来源。旧版本游标不接受。.
 	ListPlatformOperations(ctx context.Context, params *ListPlatformOperationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetOpsAlertPolicy Read the published Ops alert policy and registered executor receipts
+	//
+	// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline.
+	//
+	// Corresponds with GET /api/v1/platform/admin/ops-alert-policy (the `GetOpsAlertPolicy` operationId).
+	GetOpsAlertPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReplaceOpsAlertPolicyWithBody Publish the global Ops alert cooldown
+	//
+	// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /api/v1/platform/admin/ops-alert-policy (the `ReplaceOpsAlertPolicy` operationId).
+	ReplaceOpsAlertPolicyWithBody(ctx context.Context, params *ReplaceOpsAlertPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReplaceOpsAlertPolicy Publish the global Ops alert cooldown
+	//
+	// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /api/v1/platform/admin/ops-alert-policy (the `ReplaceOpsAlertPolicy` operationId).
+	ReplaceOpsAlertPolicy(ctx context.Context, params *ReplaceOpsAlertPolicyParams, body ReplaceOpsAlertPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListAdminRoleCapabilities performs a GET /api/v1/platform/admin/role-capabilities (the `ListAdminRoleCapabilities` operationId) request.
 	//
 	// 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。.
@@ -616,6 +690,31 @@ type ClientInterface interface {
 	//
 	// 读取不可变角色定义，需要任意授权范围的 platform.authorization.read 能力。
 	GetAdminRole(ctx context.Context, role string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetOpsAlertPolicyForWorker Read the latest Ops alert policy
+	//
+	// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication.
+	//
+	// Corresponds with GET /api/v1/platform/operations/ops-alert-policy/worker (the `GetOpsAlertPolicyForWorker` operationId).
+	GetOpsAlertPolicyForWorker(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AcknowledgeOpsAlertPolicyWithBody Acknowledge a locally persisted Ops alert revision
+	//
+	// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /api/v1/platform/operations/ops-alert-policy/worker (the `AcknowledgeOpsAlertPolicy` operationId).
+	AcknowledgeOpsAlertPolicyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AcknowledgeOpsAlertPolicy Acknowledge a locally persisted Ops alert revision
+	//
+	// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /api/v1/platform/operations/ops-alert-policy/worker (the `AcknowledgeOpsAlertPolicy` operationId).
+	AcknowledgeOpsAlertPolicy(ctx context.Context, body AcknowledgeOpsAlertPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ListAdministrators performs a GET /api/v1/platform/admin/administrators (the `ListAdministrators` operationId) request.
@@ -791,6 +890,61 @@ func (c *Client) ListPlatformOperations(ctx context.Context, params *ListPlatfor
 	return c.Client.Do(req)
 }
 
+// GetOpsAlertPolicy Read the published Ops alert policy and registered executor receipts
+//
+// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline.
+//
+// Corresponds with GET /api/v1/platform/admin/ops-alert-policy (the `GetOpsAlertPolicy` operationId).
+func (c *Client) GetOpsAlertPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOpsAlertPolicyRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReplaceOpsAlertPolicyWithBody Publish the global Ops alert cooldown
+//
+// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /api/v1/platform/admin/ops-alert-policy (the `ReplaceOpsAlertPolicy` operationId).
+func (c *Client) ReplaceOpsAlertPolicyWithBody(ctx context.Context, params *ReplaceOpsAlertPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReplaceOpsAlertPolicyRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReplaceOpsAlertPolicy Publish the global Ops alert cooldown
+//
+// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /api/v1/platform/admin/ops-alert-policy (the `ReplaceOpsAlertPolicy` operationId).
+func (c *Client) ReplaceOpsAlertPolicy(ctx context.Context, params *ReplaceOpsAlertPolicyParams, body ReplaceOpsAlertPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReplaceOpsAlertPolicyRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListAdminRoleCapabilities performs a GET /api/v1/platform/admin/role-capabilities (the `ListAdminRoleCapabilities` operationId) request.
 //
 // 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。.
@@ -873,6 +1027,61 @@ func (c *Client) CreateAdminRole(ctx context.Context, params *CreateAdminRolePar
 // 读取不可变角色定义，需要任意授权范围的 platform.authorization.read 能力。
 func (c *Client) GetAdminRole(ctx context.Context, role string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAdminRoleRequest(c.Server, role)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetOpsAlertPolicyForWorker Read the latest Ops alert policy
+//
+// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication.
+//
+// Corresponds with GET /api/v1/platform/operations/ops-alert-policy/worker (the `GetOpsAlertPolicyForWorker` operationId).
+func (c *Client) GetOpsAlertPolicyForWorker(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOpsAlertPolicyForWorkerRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AcknowledgeOpsAlertPolicyWithBody Acknowledge a locally persisted Ops alert revision
+//
+// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /api/v1/platform/operations/ops-alert-policy/worker (the `AcknowledgeOpsAlertPolicy` operationId).
+func (c *Client) AcknowledgeOpsAlertPolicyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAcknowledgeOpsAlertPolicyRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AcknowledgeOpsAlertPolicy Acknowledge a locally persisted Ops alert revision
+//
+// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /api/v1/platform/operations/ops-alert-policy/worker (the `AcknowledgeOpsAlertPolicy` operationId).
+func (c *Client) AcknowledgeOpsAlertPolicy(ctx context.Context, body AcknowledgeOpsAlertPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAcknowledgeOpsAlertPolicyRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1503,6 +1712,86 @@ func NewListPlatformOperationsRequest(server string, params *ListPlatformOperati
 	return req, nil
 }
 
+// NewGetOpsAlertPolicyRequest constructs an http.Request for the GetOpsAlertPolicy method
+func NewGetOpsAlertPolicyRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/platform/admin/ops-alert-policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewReplaceOpsAlertPolicyRequest calls the generic ReplaceOpsAlertPolicy builder with application/json body
+func NewReplaceOpsAlertPolicyRequest(server string, params *ReplaceOpsAlertPolicyParams, body ReplaceOpsAlertPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReplaceOpsAlertPolicyRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewReplaceOpsAlertPolicyRequestWithBody constructs an http.Request for the ReplaceOpsAlertPolicy method, with any body, and a specified content type
+func NewReplaceOpsAlertPolicyRequestWithBody(server string, params *ReplaceOpsAlertPolicyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/platform/admin/ops-alert-policy")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("Idempotency-Key", headerParam0)
+
+	}
+
+	return req, nil
+}
+
 // NewListAdminRoleCapabilitiesRequest constructs an http.Request for the ListAdminRoleCapabilities method
 func NewListAdminRoleCapabilitiesRequest(server string) (*http.Request, error) {
 	var err error
@@ -1734,6 +2023,73 @@ func NewGetAdminRoleRequest(server string, role string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetOpsAlertPolicyForWorkerRequest constructs an http.Request for the GetOpsAlertPolicyForWorker method
+func NewGetOpsAlertPolicyForWorkerRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/platform/operations/ops-alert-policy/worker")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAcknowledgeOpsAlertPolicyRequest calls the generic AcknowledgeOpsAlertPolicy builder with application/json body
+func NewAcknowledgeOpsAlertPolicyRequest(server string, body AcknowledgeOpsAlertPolicyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAcknowledgeOpsAlertPolicyRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewAcknowledgeOpsAlertPolicyRequestWithBody constructs an http.Request for the AcknowledgeOpsAlertPolicy method, with any body, and a specified content type
+func NewAcknowledgeOpsAlertPolicyRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/platform/operations/ops-alert-policy/worker")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -1855,6 +2211,33 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	ListPlatformOperationsWithResponse(ctx context.Context, params *ListPlatformOperationsParams, reqEditors ...RequestEditorFn) (*ListPlatformOperationsResponse, error)
 
+	// GetOpsAlertPolicyWithResponse Read the published Ops alert policy and registered executor receipts
+	//
+	// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/platform/admin/ops-alert-policy (the `GetOpsAlertPolicy` operationId).
+	GetOpsAlertPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOpsAlertPolicyResponse, error)
+
+	// ReplaceOpsAlertPolicyWithBodyWithResponse Publish the global Ops alert cooldown
+	//
+	// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/platform/admin/ops-alert-policy (the `ReplaceOpsAlertPolicy` operationId).
+	ReplaceOpsAlertPolicyWithBodyWithResponse(ctx context.Context, params *ReplaceOpsAlertPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplaceOpsAlertPolicyResponse, error)
+
+	// ReplaceOpsAlertPolicyWithResponse Publish the global Ops alert cooldown
+	//
+	// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /api/v1/platform/admin/ops-alert-policy (the `ReplaceOpsAlertPolicy` operationId).
+	ReplaceOpsAlertPolicyWithResponse(ctx context.Context, params *ReplaceOpsAlertPolicyParams, body ReplaceOpsAlertPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplaceOpsAlertPolicyResponse, error)
+
 	// ListAdminRoleCapabilitiesWithResponse performs a GET /api/v1/platform/admin/role-capabilities (the `ListAdminRoleCapabilities` operationId) request.
 	//
 	// 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。.
@@ -1896,6 +2279,33 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns a wrapper object for the known response body format(s).
 	GetAdminRoleWithResponse(ctx context.Context, role string, reqEditors ...RequestEditorFn) (*GetAdminRoleResponse, error)
+
+	// GetOpsAlertPolicyForWorkerWithResponse Read the latest Ops alert policy
+	//
+	// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /api/v1/platform/operations/ops-alert-policy/worker (the `GetOpsAlertPolicyForWorker` operationId).
+	GetOpsAlertPolicyForWorkerWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOpsAlertPolicyForWorkerResponse, error)
+
+	// AcknowledgeOpsAlertPolicyWithBodyWithResponse Acknowledge a locally persisted Ops alert revision
+	//
+	// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/platform/operations/ops-alert-policy/worker (the `AcknowledgeOpsAlertPolicy` operationId).
+	AcknowledgeOpsAlertPolicyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcknowledgeOpsAlertPolicyResponse, error)
+
+	// AcknowledgeOpsAlertPolicyWithResponse Acknowledge a locally persisted Ops alert revision
+	//
+	// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /api/v1/platform/operations/ops-alert-policy/worker (the `AcknowledgeOpsAlertPolicy` operationId).
+	AcknowledgeOpsAlertPolicyWithResponse(ctx context.Context, body AcknowledgeOpsAlertPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*AcknowledgeOpsAlertPolicyResponse, error)
 }
 
 type ListAdministratorsResponse struct {
@@ -2458,6 +2868,151 @@ func (r ListPlatformOperationsResponse) ContentType() string {
 	return ""
 }
 
+type GetOpsAlertPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OpsAlertPolicyStatus
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *AdminError
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *AdminError
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *AdminError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *AdminError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetOpsAlertPolicyResponse) GetJSON200() *OpsAlertPolicyStatus {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetOpsAlertPolicyResponse) GetJSON400() *AdminError {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetOpsAlertPolicyResponse) GetJSON401() *AdminError {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetOpsAlertPolicyResponse) GetJSON403() *AdminError {
+	return r.JSON403
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetOpsAlertPolicyResponse) GetJSON503() *AdminError {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetOpsAlertPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetOpsAlertPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetOpsAlertPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetOpsAlertPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReplaceOpsAlertPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OpsAlertPolicy
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *AdminError
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *AdminError
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *AdminError
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *AdminError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *AdminError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ReplaceOpsAlertPolicyResponse) GetJSON200() *OpsAlertPolicy {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ReplaceOpsAlertPolicyResponse) GetJSON400() *AdminError {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ReplaceOpsAlertPolicyResponse) GetJSON401() *AdminError {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ReplaceOpsAlertPolicyResponse) GetJSON403() *AdminError {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ReplaceOpsAlertPolicyResponse) GetJSON409() *AdminError {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ReplaceOpsAlertPolicyResponse) GetJSON503() *AdminError {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r ReplaceOpsAlertPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReplaceOpsAlertPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReplaceOpsAlertPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReplaceOpsAlertPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListAdminRoleCapabilitiesResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2838,6 +3393,151 @@ func (r GetAdminRoleResponse) ContentType() string {
 	return ""
 }
 
+type GetOpsAlertPolicyForWorkerResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OpsAlertPolicy
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *AdminError
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *AdminError
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *AdminError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *AdminError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetOpsAlertPolicyForWorkerResponse) GetJSON200() *OpsAlertPolicy {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetOpsAlertPolicyForWorkerResponse) GetJSON400() *AdminError {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetOpsAlertPolicyForWorkerResponse) GetJSON401() *AdminError {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetOpsAlertPolicyForWorkerResponse) GetJSON403() *AdminError {
+	return r.JSON403
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetOpsAlertPolicyForWorkerResponse) GetJSON503() *AdminError {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetOpsAlertPolicyForWorkerResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetOpsAlertPolicyForWorkerResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetOpsAlertPolicyForWorkerResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetOpsAlertPolicyForWorkerResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AcknowledgeOpsAlertPolicyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OpsAlertPolicyReceipt
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *AdminError
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *AdminError
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *AdminError
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *AdminError
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *AdminError
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r AcknowledgeOpsAlertPolicyResponse) GetJSON200() *OpsAlertPolicyReceipt {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r AcknowledgeOpsAlertPolicyResponse) GetJSON400() *AdminError {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r AcknowledgeOpsAlertPolicyResponse) GetJSON401() *AdminError {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r AcknowledgeOpsAlertPolicyResponse) GetJSON403() *AdminError {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r AcknowledgeOpsAlertPolicyResponse) GetJSON409() *AdminError {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r AcknowledgeOpsAlertPolicyResponse) GetJSON503() *AdminError {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r AcknowledgeOpsAlertPolicyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AcknowledgeOpsAlertPolicyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AcknowledgeOpsAlertPolicyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AcknowledgeOpsAlertPolicyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // ListAdministratorsWithResponse performs a GET /api/v1/platform/admin/administrators (the `ListAdministrators` operationId) request.
 //
 // 按学校、群、业务模块、角色或能力反查当前持有显式授权的管理员列表。请求范围先与调用方的 platform.authorization.read 有效范围求交集，无交集返回 403；返回的授权范围均收窄至调用方可见范围。单页最多返回 1,000 项收窄后的授权。超过上限返回 400 invalid_request，调用方可缩小查询范围或降低每页人数。游标绑定操作者、筛选条件与授权范围。
@@ -2981,6 +3681,51 @@ func (c *ClientWithResponses) ListPlatformOperationsWithResponse(ctx context.Con
 	return ParseListPlatformOperationsResponse(rsp)
 }
 
+// GetOpsAlertPolicyWithResponse Read the published Ops alert policy and registered executor receipts
+//
+// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/platform/admin/ops-alert-policy (the `GetOpsAlertPolicy` operationId).
+func (c *ClientWithResponses) GetOpsAlertPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOpsAlertPolicyResponse, error) {
+	rsp, err := c.GetOpsAlertPolicy(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetOpsAlertPolicyResponse(rsp)
+}
+
+// ReplaceOpsAlertPolicyWithBodyWithResponse Publish the global Ops alert cooldown
+//
+// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/platform/admin/ops-alert-policy (the `ReplaceOpsAlertPolicy` operationId).
+func (c *ClientWithResponses) ReplaceOpsAlertPolicyWithBodyWithResponse(ctx context.Context, params *ReplaceOpsAlertPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplaceOpsAlertPolicyResponse, error) {
+	rsp, err := c.ReplaceOpsAlertPolicyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReplaceOpsAlertPolicyResponse(rsp)
+}
+
+// ReplaceOpsAlertPolicyWithResponse Publish the global Ops alert cooldown
+//
+// Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /api/v1/platform/admin/ops-alert-policy (the `ReplaceOpsAlertPolicy` operationId).
+func (c *ClientWithResponses) ReplaceOpsAlertPolicyWithResponse(ctx context.Context, params *ReplaceOpsAlertPolicyParams, body ReplaceOpsAlertPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplaceOpsAlertPolicyResponse, error) {
+	rsp, err := c.ReplaceOpsAlertPolicy(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReplaceOpsAlertPolicyResponse(rsp)
+}
+
 // ListAdminRoleCapabilitiesWithResponse performs a GET /api/v1/platform/admin/role-capabilities (the `ListAdminRoleCapabilities` operationId) request.
 //
 // 从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。.
@@ -3057,6 +3802,51 @@ func (c *ClientWithResponses) GetAdminRoleWithResponse(ctx context.Context, role
 		return nil, err
 	}
 	return ParseGetAdminRoleResponse(rsp)
+}
+
+// GetOpsAlertPolicyForWorkerWithResponse Read the latest Ops alert policy
+//
+// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /api/v1/platform/operations/ops-alert-policy/worker (the `GetOpsAlertPolicyForWorker` operationId).
+func (c *ClientWithResponses) GetOpsAlertPolicyForWorkerWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOpsAlertPolicyForWorkerResponse, error) {
+	rsp, err := c.GetOpsAlertPolicyForWorker(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetOpsAlertPolicyForWorkerResponse(rsp)
+}
+
+// AcknowledgeOpsAlertPolicyWithBodyWithResponse Acknowledge a locally persisted Ops alert revision
+//
+// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/platform/operations/ops-alert-policy/worker (the `AcknowledgeOpsAlertPolicy` operationId).
+func (c *ClientWithResponses) AcknowledgeOpsAlertPolicyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcknowledgeOpsAlertPolicyResponse, error) {
+	rsp, err := c.AcknowledgeOpsAlertPolicyWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAcknowledgeOpsAlertPolicyResponse(rsp)
+}
+
+// AcknowledgeOpsAlertPolicyWithResponse Acknowledge a locally persisted Ops alert revision
+//
+// Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /api/v1/platform/operations/ops-alert-policy/worker (the `AcknowledgeOpsAlertPolicy` operationId).
+func (c *ClientWithResponses) AcknowledgeOpsAlertPolicyWithResponse(ctx context.Context, body AcknowledgeOpsAlertPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*AcknowledgeOpsAlertPolicyResponse, error) {
+	rsp, err := c.AcknowledgeOpsAlertPolicy(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAcknowledgeOpsAlertPolicyResponse(rsp)
 }
 
 // ParseListAdministratorsResponse parses an HTTP response from a ListAdministratorsWithResponse call
@@ -3514,6 +4304,121 @@ func ParseListPlatformOperationsResponse(rsp *http.Response) (*ListPlatformOpera
 	return response, nil
 }
 
+// ParseGetOpsAlertPolicyResponse parses an HTTP response from a GetOpsAlertPolicyWithResponse call
+func ParseGetOpsAlertPolicyResponse(rsp *http.Response) (*GetOpsAlertPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetOpsAlertPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OpsAlertPolicyStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReplaceOpsAlertPolicyResponse parses an HTTP response from a ReplaceOpsAlertPolicyWithResponse call
+func ParseReplaceOpsAlertPolicyResponse(rsp *http.Response) (*ReplaceOpsAlertPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReplaceOpsAlertPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OpsAlertPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListAdminRoleCapabilitiesResponse parses an HTTP response from a ListAdminRoleCapabilitiesWithResponse call
 func ParseListAdminRoleCapabilitiesResponse(rsp *http.Response) (*ListAdminRoleCapabilitiesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -3799,6 +4704,121 @@ func ParseGetAdminRoleResponse(rsp *http.Response) (*GetAdminRoleResponse, error
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetOpsAlertPolicyForWorkerResponse parses an HTTP response from a GetOpsAlertPolicyForWorkerWithResponse call
+func ParseGetOpsAlertPolicyForWorkerResponse(rsp *http.Response) (*GetOpsAlertPolicyForWorkerResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetOpsAlertPolicyForWorkerResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OpsAlertPolicy
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAcknowledgeOpsAlertPolicyResponse parses an HTTP response from a AcknowledgeOpsAlertPolicyWithResponse call
+func ParseAcknowledgeOpsAlertPolicyResponse(rsp *http.Response) (*AcknowledgeOpsAlertPolicyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AcknowledgeOpsAlertPolicyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OpsAlertPolicyReceipt
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest AdminError
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest AdminError

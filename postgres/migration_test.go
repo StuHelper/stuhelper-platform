@@ -14,8 +14,8 @@ func TestIncrementalMigrationSkipsAppliedVersionsWithoutAuditTableLock(t *testin
 	repo, owner := setup(t)
 
 	var appliedCount int
-	if err := owner.QueryRow(`SELECT count(*) FROM platform.schema_migrations`).Scan(&appliedCount); err != nil || appliedCount != 8 {
-		t.Fatalf("expected 8 applied migrations, got %d (err=%v)", appliedCount, err)
+	if err := owner.QueryRow(`SELECT count(*) FROM platform.schema_migrations`).Scan(&appliedCount); err != nil || appliedCount != 9 {
+		t.Fatalf("expected 9 applied migrations, got %d (err=%v)", appliedCount, err)
 	}
 
 	// Hold an active ACCESS SHARE lock on platform.audit via a runtime read transaction.

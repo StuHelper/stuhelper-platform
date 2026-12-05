@@ -1363,6 +1363,311 @@
           }
         }
       }
+    },
+    "/api/v1/platform/admin/ops-alert-policy": {
+      "get": {
+        "operationId": "getOpsAlertPolicy",
+        "summary": "Read the published Ops alert policy and registered executor receipts",
+        "description": "Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPolicyStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceOpsAlertPolicy",
+        "summary": "Publish the global Ops alert cooldown",
+        "description": "Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsAlertPolicyWrite"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[!-~]+$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/operations/ops-alert-policy/worker": {
+      "get": {
+        "operationId": "getOpsAlertPolicyForWorker",
+        "summary": "Read the latest Ops alert policy",
+        "description": "Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication.",
+        "security": [
+          {
+            "opsAlertExecutorBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "acknowledgeOpsAlertPolicy",
+        "summary": "Acknowledge a locally persisted Ops alert revision",
+        "description": "Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.",
+        "security": [
+          {
+            "opsAlertExecutorBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPolicyReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsAlertPolicyReceiptInput"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1372,6 +1677,11 @@
         "in": "cookie",
         "name": "stuhelper_auth_session",
         "description": "由宿主身份服务建立的应用会话。"
+      },
+      "opsAlertExecutorBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Private, deployment-registered credential for one Ops alert executor. Valid only on the internal HTTPS worker endpoint."
       }
     },
     "schemas": {
@@ -2014,6 +2324,112 @@
           "name",
           "capabilities"
         ]
+      },
+      "OpsAlertPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current policy revision. Zero represents the unpublished deployment baseline."
+          },
+          "cooldown_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 60,
+            "maximum": 86400,
+            "description": "Cooldown in seconds for repeated delivery of the same alert."
+          }
+        }
+      },
+      "OpsAlertPolicyWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "cooldown_seconds"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current policy revision. Zero represents the unpublished deployment baseline."
+          },
+          "cooldown_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 60,
+            "maximum": 86400,
+            "description": "Cooldown in seconds for repeated delivery of the same alert."
+          }
+        }
+      },
+      "OpsAlertPolicyReceiptInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current policy revision. Zero represents the unpublished deployment baseline."
+          }
+        }
+      },
+      "OpsAlertPolicyReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "executor",
+          "applied_revision"
+        ],
+        "properties": {
+          "executor": {
+            "type": "string"
+          },
+          "applied_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current policy revision. Zero represents the unpublished deployment baseline."
+          },
+          "reported_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OpsAlertPolicyStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy",
+          "executors"
+        ],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/OpsAlertPolicy"
+          },
+          "executors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpsAlertPolicyReceipt"
+            }
+          }
+        }
       }
     }
   }

@@ -176,6 +176,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/admin/ops-alert-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the published Ops alert policy and registered executor receipts
+         * @description Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline.
+         */
+        get: operations["getOpsAlertPolicy"];
+        /**
+         * Publish the global Ops alert cooldown
+         * @description Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.
+         */
+        put: operations["replaceOpsAlertPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/operations/ops-alert-policy/worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the latest Ops alert policy
+         * @description Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication.
+         */
+        get: operations["getOpsAlertPolicyForWorker"];
+        put?: never;
+        /**
+         * Acknowledge a locally persisted Ops alert revision
+         * @description Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.
+         */
+        post: operations["acknowledgeOpsAlertPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -347,6 +395,51 @@ export interface components {
              * @description 由服务端设置，创建角色时忽略。
              */
             created_at?: string;
+        };
+        OpsAlertPolicy: {
+            /**
+             * Format: int64
+             * @description Current policy revision. Zero represents the unpublished deployment baseline.
+             */
+            revision: number;
+            /**
+             * Format: int64
+             * @description Cooldown in seconds for repeated delivery of the same alert.
+             */
+            cooldown_seconds?: number;
+        };
+        OpsAlertPolicyWrite: {
+            /**
+             * Format: int64
+             * @description Current policy revision. Zero represents the unpublished deployment baseline.
+             */
+            revision: number;
+            /**
+             * Format: int64
+             * @description Cooldown in seconds for repeated delivery of the same alert.
+             */
+            cooldown_seconds: number;
+        };
+        OpsAlertPolicyReceiptInput: {
+            /**
+             * Format: int64
+             * @description Current policy revision. Zero represents the unpublished deployment baseline.
+             */
+            revision: number;
+        };
+        OpsAlertPolicyReceipt: {
+            executor: string;
+            /**
+             * Format: int64
+             * @description Current policy revision. Zero represents the unpublished deployment baseline.
+             */
+            applied_revision: number;
+            /** Format: date-time */
+            reported_at?: string;
+        };
+        OpsAlertPolicyStatus: {
+            policy: components["schemas"]["OpsAlertPolicy"];
+            executors: components["schemas"]["OpsAlertPolicyReceipt"][];
         };
     };
     responses: never;
@@ -1238,6 +1331,258 @@ export interface operations {
                 };
             };
             /** @description 身份或数据库不可用 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+        };
+    };
+    getOpsAlertPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsAlertPolicyStatus"];
+                };
+            };
+            /** @description Stable sanitized error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+        };
+    };
+    replaceOpsAlertPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpsAlertPolicyWrite"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsAlertPolicy"];
+                };
+            };
+            /** @description Stable sanitized error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+        };
+    };
+    getOpsAlertPolicyForWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsAlertPolicy"];
+                };
+            };
+            /** @description Stable sanitized error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+        };
+    };
+    acknowledgeOpsAlertPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpsAlertPolicyReceiptInput"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsAlertPolicyReceipt"];
+                };
+            };
+            /** @description Stable sanitized error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminError"];
+                };
+            };
+            /** @description Stable sanitized error */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -7,8 +7,11 @@ optional: []
 capabilities:
   - platform.status
   - platform.modules
+  - platform.ops-alert-policy.manage
 capability_requires: {}
 scenario_tests:
+  OPS-ALERT-POLICY-01:
+    - postgres/ops_alert_policy_test.go#TestOpsAlertPolicyRevisionAndExecutorReceipt
   MOD-09:
     - application/app_test.go#TestCapabilityEndpointRejectsIncompleteProbeAndRecovers
   AE-SD-01:
