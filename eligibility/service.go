@@ -21,12 +21,10 @@ type Configuration struct {
 type Change struct {
 	ExpectedVersion string      `json:"expected_version"`
 	Conditions      []Condition `json:"conditions"`
-	Reason          string      `json:"reason,omitempty"`
 }
 
 type Reset struct {
 	ExpectedVersion string `json:"expected_version"`
-	Reason          string `json:"reason"`
 }
 
 type Update struct {
@@ -78,10 +76,6 @@ func validIdempotencyKey(key string) bool {
 		}
 	}
 	return true
-}
-
-func validReason(s string) bool {
-	return s != "" && len(s) <= 512 && utf8.ValidString(s) && !strings.ContainsFunc(s, unicode.IsControl) && strings.TrimSpace(s) != ""
 }
 
 func enrichRule(action, school string, r Rule) (Rule, error) {
@@ -165,9 +159,6 @@ func (s Service) Set(ctx context.Context, actor, key, school, action string, in 
 	if !validActor(actor) || !validIdempotencyKey(key) || !ValidSchool(school) || !validToken(action, 128) || !validToken(in.ExpectedVersion, 128) {
 		return Rule{}, ErrRule
 	}
-	if in.Reason != "" && !validReason(in.Reason) {
-		return Rule{}, ErrRule
-	}
 	if in.Conditions == nil || ValidateAction(action, Rule{Version: in.ExpectedVersion, Conditions: in.Conditions}) != nil {
 		return Rule{}, ErrRule
 	}
@@ -185,7 +176,7 @@ func (s Service) Reset(ctx context.Context, actor, key, school, action string, i
 		return Rule{}, ErrUnavailable
 	}
 	// Global scope "*" holds the fallback baseline and cannot be deleted as a school override.
-	if school == "*" || !validActor(actor) || !validIdempotencyKey(key) || !ValidSchool(school) || !validToken(action, 128) || !validToken(in.ExpectedVersion, 128) || !validReason(in.Reason) {
+	if school == "*" || !validActor(actor) || !validIdempotencyKey(key) || !ValidSchool(school) || !validToken(action, 128) || !validToken(in.ExpectedVersion, 128) {
 		return Rule{}, ErrRule
 	}
 	if _, err := SupportedConditions(action); err != nil {

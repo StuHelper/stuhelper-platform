@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestAdminRouteAndDependencyFailuresMatchContract(t *testing.T) {
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			registry, err := module.New([]module.Definition{{Descriptor: module.Descriptor{
-				ID: "platform", Version: "development", API: 1, Capabilities: []string{"platform.modules"},
+				ID: "platform", Version: "development", API: 1, Capabilities: []string{"platform.modules", admin.OpsAlertPolicyCapability},
 			}}}, check.enabled)
 			if err != nil {
 				t.Fatal(err)
@@ -110,7 +111,13 @@ func TestAdminRouteAndDependencyFailuresMatchContract(t *testing.T) {
 func TestAdminHTTPHandlerValidationWithoutPostgres(t *testing.T) {
 	mux := http.NewServeMux()
 	httpapi.Handler{
-		Service: admin.Service{Repo: noopRepo{}, Identity: stubIdentity{}},
+		Service: admin.Service{
+			Repo:     noopRepo{},
+			Identity: stubIdentity{},
+			CapabilityCatalog: func(context.Context) ([]string, error) {
+				return []string{"resources.manage", "guard.read", "resources.manage"}, nil
+			},
+		},
 		Authenticate: func(r *http.Request) (account.Principal, error) {
 			sub := r.Header.Get("X-Actor")
 			if sub == "" {
@@ -139,6 +146,14 @@ func TestAdminHTTPHandlerValidationWithoutPostgres(t *testing.T) {
 	if w := call("GET", "/api/v1/platform/admin/role-templates", "boss", "", ""); w.Code != 200 {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
+	if w := call("GET", "/api/v1/platform/admin/role-capabilities", "member", "", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("non-platform administrator can read the role catalogue: %d %s", w.Code, w.Body.String())
+	}
+	catalogue := call("GET", "/api/v1/platform/admin/role-capabilities", "boss", "", "")
+	var capabilities []string
+	if catalogue.Code != 200 || json.Unmarshal(catalogue.Body.Bytes(), &capabilities) != nil || !slices.Equal(capabilities, []string{"guard.read", "resources.manage"}) {
+		t.Fatalf("invalid capability catalogue: %d %s", catalogue.Code, catalogue.Body.String())
+	}
 	if w := call("GET", "/api/v1/platform/admin/roles/missing", "boss", "", ""); w.Code != 404 {
 		t.Fatalf("expected 404, got %d", w.Code)
 	}
@@ -147,6 +162,14 @@ func TestAdminHTTPHandlerValidationWithoutPostgres(t *testing.T) {
 	}
 	if w := call("POST", "/api/v1/platform/admin/roles", "boss", "", `{"role":{"id":"r","name":"r","capabilities":["a.b"]},"reason":"ok"}`); w.Code != 400 {
 		t.Fatalf("expected 400 missing Idempotency-Key, got %d", w.Code)
+	}
+	if w := call("POST", "/api/v1/platform/admin/roles", "boss", "old-role", `{"role":{"id":"r","name":"r","capabilities":["a.b"]},"reason":"ok"}`); w.Code != 400 {
+		t.Fatalf("expected removed reason to be rejected, got %d: %s", w.Code, w.Body.String())
+	}
+	w := call("POST", "/api/v1/platform/admin/roles", "boss", "new-role", `{"role":{"name":"新角色","capabilities":["a.b"]}}`)
+	var role admin.Role
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &role) != nil || role.ID == "" || role.Name != "新角色" {
+		t.Fatalf("expected a role with a generated ID, got %d: %s", w.Code, w.Body.String())
 	}
 }
 
@@ -158,6 +181,6 @@ func (noopStore) ListAdministrators(context.Context, admin.AdministratorQuery) (
 	return nil, admin.ErrUnavailable
 }
 
-func (noopStore) ApplyGrantChanges(context.Context, string, string, []admin.GrantTarget, []admin.GrantTarget, string, string, time.Time) (admin.Revision, error) {
+func (noopStore) ApplyGrantChanges(context.Context, string, string, []admin.GrantTarget, []admin.GrantTarget, string, time.Time) (admin.Revision, error) {
 	return admin.Revision{}, admin.ErrUnavailable
 }

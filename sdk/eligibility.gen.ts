@@ -73,8 +73,6 @@ export interface components {
             expected_version: string;
             /** @description 动作资格条件包括内容准入、校园资格、手机号和独立实名。各动作支持全站规则与学校覆盖。 */
             conditions: ("content_access" | "campus_eligibility" | "phone_bound" | "identity_verified")[];
-            /** @description 配置变更原因，写入平台审计记录。 */
-            reason?: string;
         };
         Error: {
             /** @enum {string} */
@@ -95,7 +93,6 @@ export interface components {
         Reset: {
             /** @description 目标动作最近读取的 Rule.version。全站基准变化时重新读取。 */
             expected_version: string;
-            reason: string;
         };
         SchoolConfiguration: {
             school: string;

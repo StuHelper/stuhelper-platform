@@ -62,7 +62,7 @@ func TestInheritedEligibilityVersionTracksOnlyItsGlobalAction(t *testing.T) {
 	}
 	setGlobal("global-upload-second", action, []e.Condition{e.Campus})
 	otherCurrent := read("other-u", action)
-	reset := e.Reset{ExpectedVersion: override.Version, Reason: "restore current baseline"}
+	reset := e.Reset{ExpectedVersion: override.Version}
 	if _, err := svc.Reset(t.Context(), "admin", "stale-reset", school, action, reset); !errors.Is(err, e.ErrConflict) {
 		t.Fatalf("accepted reset after the global action changed: %v", err)
 	}
@@ -121,22 +121,18 @@ func TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions(t *testing.T)
 	}
 
 	// Unsupported condition course_enrollment on non-course action is rejected with 400.
-	badReason := "invalid enrollment condition"
 	badPut, err := client.SetEligibilityRuleWithResponse(ctx, "buaa", sdk.ResourcesUpload, &sdk.SetEligibilityRuleParams{IdempotencyKey: "bad-cond"}, sdk.Change{
 		ExpectedVersion: uploadInitial.Version,
 		Conditions:      []sdk.ChangeConditions{sdk.ChangeConditions("course_enrollment")},
-		Reason:          &badReason,
 	})
 	if err != nil || badPut.StatusCode() != 400 {
 		t.Fatalf("expected 400 for unsupported condition, got %+v, err=%v", badPut, err)
 	}
 
 	// 2. Global "*" update changes inherited schools to source="global" without bumping school-specific revision.
-	globalReason := "tighten global upload with real-name verification"
 	globalPut, err := client.SetEligibilityRuleWithResponse(ctx, "*", sdk.ResourcesUpload, &sdk.SetEligibilityRuleParams{IdempotencyKey: "global-upload-1"}, sdk.Change{
 		ExpectedVersion: "1",
 		Conditions:      []sdk.ChangeConditions{sdk.ChangeConditionsCampusEligibility, sdk.ChangeConditionsPhoneBound, sdk.ChangeConditionsIdentityVerified},
-		Reason:          &globalReason,
 	})
 	if err != nil || globalPut.JSON200 == nil || globalPut.JSON200.Version != "2" {
 		t.Fatalf("global PUT failed: %+v, err=%v", globalPut, err)
@@ -160,11 +156,9 @@ func TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions(t *testing.T)
 		t.Fatalf("unexpected tsinghua initial matrix: %+v, err=%v", tsinghuaBefore, err)
 	}
 
-	buaaReason := "buaa override relaxes identity_verified temporarily"
 	buaaPut, err := client.SetEligibilityRuleWithResponse(ctx, "buaa", sdk.ResourcesUpload, &sdk.SetEligibilityRuleParams{IdempotencyKey: "buaa-upload-1"}, sdk.Change{
 		ExpectedVersion: inherited.JSON200.Version,
 		Conditions:      []sdk.ChangeConditions{sdk.ChangeConditionsCampusEligibility},
-		Reason:          &buaaReason,
 	})
 	if err != nil || buaaPut.JSON200 == nil || buaaPut.JSON200.Version == inherited.JSON200.Version || *buaaPut.JSON200.Source != sdk.SchoolOverride {
 		t.Fatalf("buaa override failed: %+v, err=%v", buaaPut, err)
@@ -175,21 +169,18 @@ func TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions(t *testing.T)
 	}
 
 	// The earlier action version remains current in Tsinghua.
-	tsinghuaReason := "tsinghua independent purchase rule"
 	tsinghuaPurchase := tsinghuaBefore.JSON200.Rules["resources.purchase"]
 	tsinghuaPut, err := client.SetEligibilityRuleWithResponse(ctx, "tsinghua", sdk.ResourcesPurchase, &sdk.SetEligibilityRuleParams{IdempotencyKey: "tsinghua-purchase-1"}, sdk.Change{
 		ExpectedVersion: tsinghuaPurchase.Version,
 		Conditions:      []sdk.ChangeConditions{sdk.ChangeConditionsCampusEligibility, sdk.ChangeConditionsPhoneBound},
-		Reason:          &tsinghuaReason,
 	})
 	if err != nil || tsinghuaPut.JSON200 == nil || tsinghuaPut.JSON200.Version == tsinghuaPurchase.Version {
 		t.Fatalf("cross-school edit caused conflict: %+v, err=%v", tsinghuaPut, err)
 	}
 
-	// 4. DELETE school override restores inheritance from global "*" and records audit reason.
+	// 4. DELETE school override restores inheritance from global "*" and records the action.
 	forbidGlobalDel, err := client.ResetEligibilityRuleWithResponse(ctx, "*", sdk.ResourcesUpload, &sdk.ResetEligibilityRuleParams{IdempotencyKey: "del-star"}, sdk.Reset{
 		ExpectedVersion: "2",
-		Reason:          "cannot delete global",
 	})
 	if err != nil || forbidGlobalDel.StatusCode() != 400 {
 		t.Fatalf("expected 400 deleting global *, got %+v, err=%v", forbidGlobalDel, err)
@@ -202,16 +193,13 @@ func TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions(t *testing.T)
 	}
 	noOverrideDel, err := client.ResetEligibilityRuleWithResponse(ctx, "buaa", sdk.ReplyTeacher, &sdk.ResetEligibilityRuleParams{IdempotencyKey: "del-absent"}, sdk.Reset{
 		ExpectedVersion: noOverride.JSON200.Version,
-		Reason:          "no override present",
 	})
 	if err != nil || noOverrideDel.StatusCode() != 409 {
 		t.Fatalf("expected 409 deleting non-overridden action, got %+v, err=%v", noOverrideDel, err)
 	}
 
-	resetReason := "restore buaa upload rule to global baseline"
 	resetResp, err := client.ResetEligibilityRuleWithResponse(ctx, "buaa", sdk.ResourcesUpload, &sdk.ResetEligibilityRuleParams{IdempotencyKey: "buaa-reset-1"}, sdk.Reset{
 		ExpectedVersion: buaaPut.JSON200.Version,
-		Reason:          resetReason,
 	})
 	if err != nil || resetResp.JSON200 == nil || resetResp.JSON200.Version == buaaPut.JSON200.Version || *resetResp.JSON200.Source != sdk.Global || len(resetResp.JSON200.Conditions) != 3 {
 		t.Fatalf("reset school override failed: %+v, err=%v", resetResp, err)
@@ -220,7 +208,6 @@ func TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions(t *testing.T)
 	// Replay with identical Idempotency-Key returns same restored Rule without extra audit rows.
 	replayReset, err := client.ResetEligibilityRuleWithResponse(ctx, "buaa", sdk.ResourcesUpload, &sdk.ResetEligibilityRuleParams{IdempotencyKey: "buaa-reset-1"}, sdk.Reset{
 		ExpectedVersion: buaaPut.JSON200.Version,
-		Reason:          resetReason,
 	})
 	if err != nil || replayReset.JSON200 == nil || replayReset.JSON200.Version != resetResp.JSON200.Version {
 		t.Fatalf("reset replay failed: %+v, err=%v", replayReset, err)
@@ -232,12 +219,9 @@ func TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions(t *testing.T)
 		t.Fatalf("cache did not invalidate on reset: %+v, err=%v", effectiveAfterReset, err)
 	}
 
-	// Verify platform.audit stored reasons for both set and reset.
-	var storedSetReason, storedResetReason string
-	if err = owner.QueryRow(`SELECT reason FROM platform.audit WHERE action='eligibility.set' AND target='buaa:resources.upload'`).Scan(&storedSetReason); err != nil || storedSetReason != buaaReason {
-		t.Fatalf("unexpected set audit reason: %q, err=%v", storedSetReason, err)
-	}
-	if err = owner.QueryRow(`SELECT reason FROM platform.audit WHERE action='eligibility.reset' AND target='buaa:resources.upload'`).Scan(&storedResetReason); err != nil || storedResetReason != resetReason {
-		t.Fatalf("unexpected reset audit reason: %q, err=%v", storedResetReason, err)
+	// Both writes capture the authenticated actor, action, target and server time.
+	var recorded int
+	if err = owner.QueryRow(`SELECT count(DISTINCT action) FROM platform.audit WHERE actor='admin:buaa' AND target='buaa:resources.upload' AND action IN('eligibility.set','eligibility.reset') AND created_at IS NOT NULL AND reason=''`).Scan(&recorded); err != nil || recorded != 2 {
+		t.Fatalf("expected one audit action for set and one for reset, got %d, err=%v", recorded, err)
 	}
 }

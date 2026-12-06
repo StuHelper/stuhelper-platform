@@ -8,3 +8,10 @@ GET /api/v1/platform/admin/roles the `items/items/capabilities/items/` response'
 POST /api/v1/platform/admin/roles changed the pattern of the request property `role/capabilities/items/` from `^[a-z][a-z0-9._-]*$` to `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9_-]*)+$`
 POST /api/v1/platform/admin/roles the `capabilities/items/` response's property pattern was changed from `^[a-z][a-z0-9._-]*$` to `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9_-]*)+$` for the status `200`
 GET /api/v1/platform/admin/roles/{role} the `capabilities/items/` response's property pattern was changed from `^[a-z][a-z0-9._-]*$` to `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9_-]*)+$` for the status `200`
+POST /api/v1/platform/admin/administrators/{subject}/grant-changes removed the request property `reason`
+DELETE /api/v1/platform/admin/administrators/{subject}/grants removed the request property `reason`
+PUT /api/v1/platform/admin/administrators/{subject}/grants removed the request property `reason`
+POST /api/v1/platform/admin/batch-grant-changes removed the request property `reason`
+POST /api/v1/platform/admin/roles removed the request property `reason`
+DELETE /api/v1/platform/eligibility/{school}/{action} removed the request property `reason`
+PUT /api/v1/platform/eligibility/{school}/{action} removed the request property `reason`

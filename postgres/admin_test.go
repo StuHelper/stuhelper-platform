@@ -46,14 +46,14 @@ func service(t *testing.T) (a.Service, *p.Repository) {
 }
 func role(t *testing.T, s a.Service, id string, caps ...string) {
 	t.Helper()
-	_, err := s.CreateRole(ctx, boss, "create:"+id, a.RoleInput{Role: a.Role{ID: id, Name: id, Capabilities: caps}, Reason: "synthetic test"})
+	_, err := s.CreateRole(ctx, boss, "create:"+id, a.RoleInput{Role: a.Role{ID: id, Name: id, Capabilities: caps}})
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 func grant(t *testing.T, s a.Service, who account.Principal, id, revision string, scope a.Scope) string {
 	t.Helper()
-	r, e := s.Change(ctx, boss, who.Key(), fmt.Sprintf("%s:%s:%s", who.Subject, id, revision), a.Mutation{RoleID: id, Scope: scope, ExpectedRevision: revision, Reason: "synthetic grant"}, false)
+	r, e := s.Change(ctx, boss, who.Key(), fmt.Sprintf("%s:%s:%s", who.Subject, id, revision), a.Mutation{RoleID: id, Scope: scope, ExpectedRevision: revision}, false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -103,7 +103,7 @@ func TestAdminDelegationSelfEscalationAndImmediateRevocation(t *testing.T) {
 	role(t, s, "refund", "billing.refund")
 	role(t, s, "platform", "platform.modules")
 	grant(t, s, delegate, "delegation", "0", school)
-	input := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: "0", Reason: "delegate"}
+	input := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: "0"}
 	_, err := s.Change(ctx, delegate, delegate.Key(), "self", input, false)
 	deny(t, err)
 	_, err = s.Change(ctx, boss, boss.Key(), "self-admin", input, false)
@@ -139,7 +139,7 @@ func TestAdminDelegationSelfEscalationAndImmediateRevocation(t *testing.T) {
 		t.Fatal(effective, err)
 	}
 	// Removing the delegator prevents retry receipts from bypassing current permission.
-	revoke := a.Mutation{RoleID: "delegation", Scope: school, ExpectedRevision: "1", Reason: "remove delegator"}
+	revoke := a.Mutation{RoleID: "delegation", Scope: school, ExpectedRevision: "1"}
 	if _, err = s.Change(ctx, boss, delegate.Key(), "remove", revoke, true); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestAdminDelegationSelfEscalationAndImmediateRevocation(t *testing.T) {
 func TestAdminAO02ConcurrentRevisionUniquenessAndReplay(t *testing.T) {
 	s, repo := service(t)
 	role(t, s, "resources", "resources.manage")
-	in := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: "0", Reason: "concurrent"}
+	in := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: "0"}
 	var wg sync.WaitGroup
 	var success atomic.Int32
 	for i := range 8 {
@@ -194,7 +194,7 @@ func TestAdminAO02ConcurrentRevisionUniquenessAndReplay(t *testing.T) {
 	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE action='role.revoke'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
-	in.Reason = "different request"
+	in.Scope.School = "another-school"
 	if _, err := s.Change(ctx, boss, member.Key(), "same-revoke", in, true); !errors.Is(err, a.ErrConflict) {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestAdminAtomicAuditFailureAndDatabaseIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: "0", Reason: "atomic"}
+	in := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: "0"}
 	if _, err = s.Change(ctx, boss, member.Key(), "rollback", in, false); !errors.Is(err, a.ErrUnavailable) {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestPlatformOperationsScopeFiltersCursorAndRevocation(t *testing.T) {
 	if err != nil || len(page.Items) != 1 {
 		t.Fatal(page, err)
 	}
-	in := a.Mutation{RoleID: "audit", Scope: school, ExpectedRevision: "1", Reason: "revoke audit"}
+	in := a.Mutation{RoleID: "audit", Scope: school, ExpectedRevision: "1"}
 	if _, err = s.Change(ctx, boss, delegate.Key(), "revoke-audit", in, true); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestAdminHTTPAuthenticationValidationAndConflict(t *testing.T) {
 		return boss, nil
 	}}.Register(mux)
 	path := "/api/v1/platform/admin/administrators/" + url.PathEscape(member.Key()) + "/grants"
-	body := `{"role_id":"resources","scope":{"school":"school-a","group":"*","module":"resources"},"expected_revision":"0","reason":"HTTP"}`
+	body := `{"role_id":"resources","scope":{"school":"school-a","group":"*","module":"resources"},"expected_revision":"0"}`
 	call := func(method, path, body, key, auth string, want int) {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -346,7 +346,7 @@ func TestAdminHTTPAuthenticationValidationAndConflict(t *testing.T) {
 	call("PUT", path, body, "http", "synthetic", 200)
 	call("PUT", path, body, "http", "synthetic", 200)
 	call("PUT", path, body, "stale", "synthetic", 409)
-	call("PUT", path, strings.Replace(body, `"reason":"HTTP"`, `"reason":"HTTP","platform_admin":true`, 1), "invalid", "synthetic", 400)
+	call("PUT", path, strings.TrimSuffix(body, "}")+`,"platform_admin":true}`, "invalid", "synthetic", 400)
 	for _, q := range []string{"limit=101", "limit=0", "limit=x", "from=bad", "school=a&school=b", "unexpected=x", "cursor=garbage"} {
 		call("GET", "/api/v1/platform/admin/operations?"+q, "", "", "synthetic", 400)
 	}
@@ -364,6 +364,7 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 	// keeping an existing configuration audit, then exercise the actual migration.
 	if _, err := owner.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('old','eligibility.set','school:content.enter','{}',now());
  DELETE FROM platform.schema_migrations WHERE version >= 2;
+ DROP TABLE platform.ops_alert_policy_receipts,platform.ops_alert_policy_outbox,platform.ops_alert_policy_revisions;
  DROP TABLE platform.admin_grants,platform.admin_subjects,platform.admin_roles,platform.admin_requests;
  ALTER TABLE platform.audit DROP COLUMN school,DROP COLUMN group_id,DROP COLUMN module,DROP COLUMN reason,DROP COLUMN result`); err != nil {
 		t.Fatal(err)
@@ -382,7 +383,11 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	// runtime is generated by setup from a fixed prefix and decimal timestamp.
-	if _, err := owner.Exec(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA platform TO ` + runtime + `;REVOKE UPDATE,DELETE ON platform.admin_roles FROM ` + runtime + `;REVOKE UPDATE ON platform.admin_requests,platform.audit,platform.eligibility_requests FROM ` + runtime); err != nil {
+	if _, err := owner.Exec(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA platform TO ` + runtime +
+		`;REVOKE UPDATE,DELETE ON platform.admin_roles FROM ` + runtime +
+		`;REVOKE UPDATE ON platform.admin_requests,platform.audit,platform.eligibility_requests FROM ` + runtime +
+		`;REVOKE UPDATE,DELETE,TRUNCATE ON platform.ops_alert_policy_revisions,platform.ops_alert_policy_outbox FROM ` + runtime +
+		`;REVOKE DELETE,TRUNCATE ON platform.ops_alert_policy_receipts FROM ` + runtime); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.CheckRuntime(ctx); err != nil {
@@ -419,7 +424,7 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 		t.Fatal(count, err)
 	}
 	role(t, s, "immutable", "resources.manage")
-	_, err = s.CreateRole(ctx, boss, "redefine", a.RoleInput{Role: a.Role{ID: "immutable", Name: "changed", Capabilities: []string{"billing.refund"}}, Reason: "redefine"})
+	_, err = s.CreateRole(ctx, boss, "redefine", a.RoleInput{Role: a.Role{ID: "immutable", Name: "changed", Capabilities: []string{"billing.refund"}}})
 	if !errors.Is(err, a.ErrConflict) {
 		t.Fatal(err)
 	}
@@ -446,7 +451,7 @@ func TestAdminReplayExpiryRevokedTargetAndHTTPBoundaries(t *testing.T) {
 	role(t, s, "resources", "resources.manage")
 
 	// Grant at t0 with key "k1" (rev 0 -> 1), then revoke (rev 1 -> 2).
-	grantMut := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: "0", Reason: "initial grant"}
+	grantMut := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: "0"}
 	rev, err := s.Change(ctx, boss, revokedSubject.Key(), "k1", grantMut, false)
 	if err != nil || rev.Revision != "1" {
 		t.Fatalf("initial grant failed: %+v %v", rev, err)
@@ -457,7 +462,7 @@ func TestAdminReplayExpiryRevokedTargetAndHTTPBoundaries(t *testing.T) {
 	if err != nil || eff.AuthorizationMode != a.ExplicitGrants || eff.Revision != "1" || len(eff.Grants) != 1 {
 		t.Fatalf("revoked target Effective failed: %+v %v", eff, err)
 	}
-	revokeMut := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: eff.Revision, Reason: "cleanup departed admin"}
+	revokeMut := a.Mutation{RoleID: "resources", Scope: school, ExpectedRevision: eff.Revision}
 	rev, err = s.Change(ctx, boss, revokedSubject.Key(), "k2", revokeMut, true)
 	if err != nil || rev.Revision != "2" {
 		t.Fatalf("revoking departed admin failed: %+v %v", rev, err)

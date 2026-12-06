@@ -129,6 +129,48 @@ func TestAuditProvidersStableMergeAndSnapshot(t *testing.T) {
 		t.Fatal(page, err)
 	}
 }
+
+func TestAuditLabelsOnlyReadAccountsOnAuthorizedPage(t *testing.T) {
+	s, _ := service(t)
+	now := time.Now().UTC()
+	s.Now = func() time.Time { return now }
+	inside := auditRow("resources", "authorized", "a", now.Add(-2*time.Minute))
+	inside.Actor, inside.Target = boss.Key(), member.Key()
+	inside.ActorLabel, inside.TargetLabel = "untrusted actor", "untrusted target"
+	outside := auditRow("resources", "another-school", "b", now.Add(-time.Minute))
+	outside.Actor, outside.Target = delegate.Key(), delegate.Key()
+	next := auditRow("resources", "next-page", "a", now.Add(-3*time.Minute))
+	next.Actor, next.Target = delegate.Key(), "resource-22"
+	s.AuditProviders = map[string]a.AuditProvider{"resources": &auditProvider{rows: []a.Record{inside, outside, next}}}
+	role(t, s, "audit-read", "platform.audit.read")
+	grant(t, s, delegate, "audit-read", "0", a.Scope{School: "a", Group: "*", Module: "resources"})
+
+	calls := 0
+	s.AuditLabels = func(_ context.Context, principals []account.Principal) (map[account.Principal]string, error) {
+		calls++
+		if !slices.Equal(principals, []account.Principal{boss, member}) {
+			t.Fatalf("name lookup included accounts outside of the returned page: %v", principals)
+		}
+		return map[account.Principal]string{boss: "示例管理员", member: "示例用户"}, nil
+	}
+	f := a.Filter{Scope: a.Global, Limit: 1, Sources: []string{"resources"}}
+	page, err := s.Operations(t.Context(), delegate, f)
+	if err != nil || len(page.Items) != 1 || page.NextCursor == "" || calls != 1 ||
+		page.Items[0].ActorLabel != "示例管理员" || page.Items[0].TargetLabel != "示例用户" {
+		t.Fatalf("authorized row labels were not enriched: %+v, %v", page, err)
+	}
+	if _, err := s.Operations(t.Context(), member, f); !errors.Is(err, a.ErrForbidden) || calls != 1 {
+		t.Fatalf("label lookup ran before failed audit authorization: %v (%d calls)", err, calls)
+	}
+	s.AuditLabels = func(context.Context, []account.Principal) (map[account.Principal]string, error) {
+		return nil, a.ErrUnavailable
+	}
+	page, err = s.Operations(t.Context(), delegate, f)
+	if err != nil || len(page.Items) != 1 || page.Partial || page.Items[0].ActorLabel != "" || page.Items[0].TargetLabel != "" {
+		t.Fatalf("directory outage must leave authorized audit records available without labels: %+v, %v", page, err)
+	}
+}
+
 func TestAuditProvidersAuthorizationBeforeReadAndRevokedPage(t *testing.T) {
 	s, _ := service(t)
 	now := time.Now().UTC()
@@ -153,7 +195,7 @@ func TestAuditProvidersAuthorizationBeforeReadAndRevokedPage(t *testing.T) {
 	if len(v.calls) != 0 {
 		t.Fatal("unauthorized source called")
 	}
-	_, err = s.Change(ctx, boss, delegate.Key(), "remove-provider-read", a.Mutation{RoleID: "read-audit", Scope: limited, ExpectedRevision: "1", Reason: "revoke"}, true)
+	_, err = s.Change(ctx, boss, delegate.Key(), "remove-provider-read", a.Mutation{RoleID: "read-audit", Scope: limited, ExpectedRevision: "1"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,10 +8,14 @@
     "optional": [],
     "capabilities": [
       "platform.status",
-      "platform.modules"
+      "platform.modules",
+      "platform.ops-alert-policy.manage"
     ],
     "capability_requires": {},
     "scenario_tests": {
+      "OPS-ALERT-POLICY-01": [
+        "postgres/ops_alert_policy_test.go#TestOpsAlertPolicyRevisionAndExecutorReceipt"
+      ],
       "MOD-09": [
         "application/app_test.go#TestCapabilityEndpointRejectsIncompleteProbeAndRecovers"
       ],
@@ -51,6 +55,7 @@
         "postgres/admin_test.go#TestAdminDelegationSelfEscalationAndImmediateRevocation"
       ],
       "AO-02": [
+        "postgres/admin_governance_test.go#TestRoleCreationGeneratesStableIdentifierAndAudit",
         "postgres/admin_test.go#TestAdminAO02ConcurrentRevisionUniquenessAndReplay",
         "postgres/admin_test.go#TestAdminHTTPAuthenticationValidationAndConflict",
         "postgres/admin_test.go#TestAdminReplayExpiryRevokedTargetAndHTTPBoundaries"
@@ -67,6 +72,7 @@
         "postgres/admin_platform_test.go#TestPlatformEffectiveModeUsesCurrentTargetIdentity"
       ],
       "AO-06": [
+        "postgres/audit_test.go#TestAuditLabelsOnlyReadAccountsOnAuthorizedPage",
         "postgres/audit_test.go#TestAuditPartialResultsStayMarkedAndRejectBadProvider",
         "postgres/audit_test.go#TestAuditHTTPGeneratedClientPartialResponse"
       ],

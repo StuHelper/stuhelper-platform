@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "StuHelper platform administration",
-    "version": "0.5.0",
+    "version": "0.6.1",
     "description": "platform 管理授权与跨模块操作记录汇总。原始审计由各模块拥有；只返回脱敏摘要，不包含认证材料或交易载荷。"
   },
   "paths": {
@@ -631,7 +631,7 @@
     "/api/v1/platform/admin/administrators/{subject}/effective": {
       "get": {
         "operationId": "getAdminEffective",
-        "description": "先检查查询者权限，再从可信身份接口读取被查询者的当前平台管理员身份。平台管理员返回 authorization_mode=platform_admin_all，表示全部能力及全部范围（含敏感能力）；其他管理员返回 explicit_grants 及查询范围内显式授权。查询他人需要该范围的 platform.authorization.read。修订号仅表示显式授权集合，不代表身份修订，客户端不能据此缓存平台管理员身份。",
+        "description": "身份和授权实时核对。省略全部范围参数时，按查询者获准读取的范围返回授权。平台管理员默认全站。提供范围参数时，查询他人需拥有明确请求范围的 platform.authorization.read。authorization_mode 表示被查询者的当前身份，修订号仅记录显式授权。 范围投影超过 1,000 项时需缩小查询范围。",
         "security": [
           {
             "session": []
@@ -654,9 +654,9 @@
             "required": false,
             "schema": {
               "type": "string",
-              "default": "*",
               "maxLength": 128
-            }
+            },
+            "description": "明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。"
           },
           {
             "name": "group",
@@ -664,9 +664,9 @@
             "required": false,
             "schema": {
               "type": "string",
-              "default": "*",
               "maxLength": 128
-            }
+            },
+            "description": "明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。"
           },
           {
             "name": "module",
@@ -674,9 +674,9 @@
             "required": false,
             "schema": {
               "type": "string",
-              "default": "*",
               "maxLength": 128
-            }
+            },
+            "description": "明确请求此范围。与其他范围参数同时省略时，由服务端根据当前授权确定可见范围。"
           }
         ],
         "responses": {
@@ -1302,6 +1302,372 @@
           }
         }
       }
+    },
+    "/api/v1/platform/admin/role-capabilities": {
+      "get": {
+        "operationId": "listAdminRoleCapabilities",
+        "description": "从宿主当前模块组成读取可用于创建角色的能力标识。需要可信平台管理员身份。",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "宿主当前注册的角色能力。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*)+$",
+                    "description": "分段式能力标识 ^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*)+$，禁止缺少、连续或尾随点号。"
+                  },
+                  "uniqueItems": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未登录",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "能力或范围不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "身份或数据库不可用",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/admin/ops-alert-policy": {
+      "get": {
+        "operationId": "getOpsAlertPolicy",
+        "summary": "Read the published Ops alert policy and registered executor receipts",
+        "description": "Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPolicyStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceOpsAlertPolicy",
+        "summary": "Publish the global Ops alert cooldown",
+        "description": "Requires current site-wide platform.ops-alert-policy.manage capability. An unpublished policy leaves the executor on its deployment baseline. Stale revisions and idempotency mismatches return conflict.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsAlertPolicyWrite"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[!-~]+$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/platform/operations/ops-alert-policy/worker": {
+      "get": {
+        "operationId": "getOpsAlertPolicyForWorker",
+        "summary": "Read the latest Ops alert policy",
+        "description": "Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication.",
+        "security": [
+          {
+            "opsAlertExecutorBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "acknowledgeOpsAlertPolicy",
+        "summary": "Acknowledge a locally persisted Ops alert revision",
+        "description": "Internal HTTPS. Credentials are bound to a deployment-registered executor. The executor ID is derived from authentication. Retrying the applied revision refreshes the receipt. Unpublished revisions and regressions return conflict.",
+        "security": [
+          {
+            "opsAlertExecutorBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsAlertPolicyReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stable sanitized error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsAlertPolicyReceiptInput"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1311,6 +1677,11 @@
         "in": "cookie",
         "name": "stuhelper_auth_session",
         "description": "由宿主身份服务建立的应用会话。"
+      },
+      "opsAlertExecutorBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Private, deployment-registered credential for one Ops alert executor. Valid only on the internal HTTPS worker endpoint."
       }
     },
     "schemas": {
@@ -1393,17 +1764,11 @@
         "additionalProperties": false,
         "properties": {
           "role": {
-            "$ref": "#/components/schemas/AdminRole"
-          },
-          "reason": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
+            "$ref": "#/components/schemas/AdminRoleDefinition"
           }
         },
         "required": [
-          "role",
-          "reason"
+          "role"
         ]
       },
       "AdminGrant": {
@@ -1459,11 +1824,12 @@
             "items": {
               "$ref": "#/components/schemas/AdminEffectiveGrant"
             },
-            "description": "查询范围内的显式授权投影。同一角色的授权投影至相同范围时合并为一条。平台管理员的全部能力由 authorization_mode 表示。"
+            "description": "查询范围内的显式授权投影。同一角色的授权投影至相同范围时合并为一条。平台管理员的全部能力由 authorization_mode 表示。",
+            "maxItems": 1000
           },
           "can_grant": {
             "type": "boolean",
-            "description": "请求人可为被查询账号在查询范围内授予角色。提交时服务端检查选中的角色及其每项能力。"
+            "description": "grant_scopes 非空时为 true。"
           },
           "authorization_mode": {
             "type": "string",
@@ -1472,12 +1838,21 @@
               "explicit_grants"
             ],
             "description": "platform_admin_all 表示被查询者是可信平台管理员，自动拥有任意能力及任意范围（含敏感能力）；explicit_grants 表示按 grants 显式授权。不得用 grants 是否为空判断平台管理员权限。"
+          },
+          "grant_scopes": {
+            "type": "array",
+            "description": "服务端依据当前查询和授权管理权限计算的新授权范围。学校管理员可直接使用所属范围，平台管理员默认全站。提交变更时仍按选中角色和实际目标范围复核权限。",
+            "items": {
+              "$ref": "#/components/schemas/AdminScope"
+            },
+            "maxItems": 1000
           }
         },
         "required": [
           "subject",
           "revision",
           "grants",
+          "grant_scopes",
           "can_grant",
           "authorization_mode"
         ]
@@ -1498,18 +1873,12 @@
           "expected_revision": {
             "type": "string",
             "pattern": "^[0-9]+$"
-          },
-          "reason": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
           }
         },
         "required": [
           "role_id",
           "scope",
-          "expected_revision",
-          "reason"
+          "expected_revision"
         ]
       },
       "AdminRevision": {
@@ -1547,10 +1916,6 @@
           "scope": {
             "$ref": "#/components/schemas/AdminScope"
           },
-          "reason": {
-            "type": "string",
-            "description": "脱敏原因或原因码；原始记录未采集时为空。"
-          },
           "result": {
             "type": "string",
             "description": "success、denied、failed 或 unknown；不能从缺失字段推测成功。"
@@ -1566,6 +1931,16 @@
           "revision": {
             "type": "string",
             "description": "授权变更后的修订号。"
+          },
+          "actor_label": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "已返回审计记录的操作者昵称或公开短 ID。仅在能安全匹配到当前账号资料时返回。"
+          },
+          "target_label": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "已返回审计记录的账号对象昵称或公开短 ID。仅在能安全匹配到当前账号资料时返回。"
           }
         },
         "required": [
@@ -1575,7 +1950,6 @@
           "action",
           "target",
           "scope",
-          "reason",
           "result",
           "created_at"
         ]
@@ -1776,18 +2150,12 @@
           "expected_revision": {
             "type": "string",
             "pattern": "^[0-9]+$"
-          },
-          "reason": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
           }
         },
         "required": [
           "add",
           "revoke",
-          "expected_revision",
-          "reason"
+          "expected_revision"
         ]
       },
       "AdminBatchGrantChangeItem": {
@@ -1898,11 +2266,6 @@
           "dry_run": {
             "type": "boolean"
           },
-          "reason": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
-          },
           "items": {
             "type": "array",
             "items": {
@@ -1914,9 +2277,159 @@
         },
         "required": [
           "dry_run",
-          "reason",
           "items"
         ]
+      },
+      "AdminRoleDefinition": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9._-]*$",
+            "description": "可选的角色标识。省略时服务端生成稳定标识。"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*)+$",
+              "description": "分段式能力标识 ^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9_-]*)+$，禁止缺少、连续或尾随点号。"
+            },
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "label_key": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "由服务端设置，创建角色时忽略。"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "由服务端设置，创建角色时忽略。"
+          }
+        },
+        "required": [
+          "name",
+          "capabilities"
+        ]
+      },
+      "OpsAlertPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current policy revision. Zero represents the unpublished deployment baseline."
+          },
+          "cooldown_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 60,
+            "maximum": 86400,
+            "description": "Cooldown in seconds for repeated delivery of the same alert."
+          }
+        }
+      },
+      "OpsAlertPolicyWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "cooldown_seconds"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current policy revision. Zero represents the unpublished deployment baseline."
+          },
+          "cooldown_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 60,
+            "maximum": 86400,
+            "description": "Cooldown in seconds for repeated delivery of the same alert."
+          }
+        }
+      },
+      "OpsAlertPolicyReceiptInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current policy revision. Zero represents the unpublished deployment baseline."
+          }
+        }
+      },
+      "OpsAlertPolicyReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "executor",
+          "applied_revision"
+        ],
+        "properties": {
+          "executor": {
+            "type": "string"
+          },
+          "applied_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Current policy revision. Zero represents the unpublished deployment baseline."
+          },
+          "reported_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OpsAlertPolicyStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy",
+          "executors"
+        ],
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/OpsAlertPolicy"
+          },
+          "executors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpsAlertPolicyReceipt"
+            }
+          }
+        }
       }
     }
   }
