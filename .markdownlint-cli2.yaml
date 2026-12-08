@@ -1,0 +1,10 @@
+globs:
+  - 'README.md'
+  - 'AGENTS.md'
+  - 'docs/**/*.md'
+ignores:
+  - '**/.git/**'
+  - '**/node_modules/**'
+  - '**/.tools/**'
+config:
+  MD013: false
