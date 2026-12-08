@@ -41,6 +41,9 @@ func TestRuleConfigurationChecksCurrentSchoolPermission(t *testing.T) {
 		if w.Code != want {
 			t.Fatal(w.Code, w.Body.String())
 		}
+		if want >= 400 && w.Header().Get("Content-Type") != "application/problem+json" {
+			t.Fatalf("expected application/problem+json for %d, got %s", want, w.Header().Get("Content-Type"))
+		}
 	}
 	call("", "school", 401)
 	call("Bearer admin", "other", 403)
@@ -220,7 +223,7 @@ func TestEligibilityRouteFailureCodeSurvivesWrapping(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/platform/eligibility/buaa/content.enter", nil))
-	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"code":"unavailable"`) {
-		t.Fatalf("router returned %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/problem+json" || !strings.Contains(w.Body.String(), `"code":"unavailable"`) {
+		t.Fatalf("router returned %d (%s): %s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
 	}
 }

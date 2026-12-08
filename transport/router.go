@@ -21,6 +21,7 @@ import (
 	"github.com/StuHelper/stuhelper-platform/account"
 	"github.com/StuHelper/stuhelper-platform/internal/api/gen"
 	"github.com/StuHelper/stuhelper-platform/module"
+	"github.com/StuHelper/stuhelper-platform/telemetry"
 )
 
 var (
@@ -99,7 +100,7 @@ func JSON(w http.ResponseWriter, status int, value any) {
 }
 
 func problem(w http.ResponseWriter, r *http.Request, status int, code string) {
-	JSON(w, status, gen.Problem{Code: code, RequestId: RequestID(r.Context())})
+	WriteProblem(w, r, ProblemDetails{Status: status, Code: code})
 }
 
 func requestSource(r *http.Request, extractor func(*http.Request) string) string {
@@ -114,7 +115,7 @@ func requestSource(r *http.Request, extractor func(*http.Request) string) string
 
 // NewHandler rejects ambiguous registrations and requires explicit public or
 // protected access. An absent identity adapter never implies anonymous access.
-func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, authz Authorizer, logger *slog.Logger) (handler http.Handler, err error) {
+func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, authz Authorizer, logger *slog.Logger, observers ...*telemetry.Telemetry) (handler http.Handler, err error) {
 	if registry == nil || logger == nil {
 		return nil, errors.New("registry and logger are required")
 	}
@@ -126,6 +127,13 @@ func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, 
 		}
 	}()
 	mux := http.NewServeMux()
+	var observer *telemetry.Telemetry
+	if len(observers) > 0 {
+		observer = observers[0]
+	}
+	if observer != nil {
+		mux.Handle("GET /metrics", observer.MetricsHandler())
+	}
 	for _, route := range routes {
 		if route.Handler == nil || !strings.HasPrefix(route.Path, "/api/v1/") || strings.ContainsAny(route.Path, "?#") || !registry.Owns(route.Module, route.Capability) {
 			return nil, errors.New("invalid module HTTP route")
@@ -196,7 +204,8 @@ func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, 
 		}
 		JSON(w, 200, gen.Health{Status: gen.HealthStatusReady})
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	routedMux := observer.Route(mux)
+	return observer.HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := false
 		w = httpsnoop.Wrap(w, httpsnoop.Hooks{
 			WriteHeader: func(next httpsnoop.WriteHeaderFunc) httpsnoop.WriteHeaderFunc {
@@ -224,6 +233,7 @@ func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, 
 			http.Error(w, "request unavailable", 503)
 			return
 		}
+		observer.CorrelateRequest(r.Context(), id)
 		r = r.WithContext(module.WithAvailabilityCache(r.Context()))
 		defer func() {
 			if recovered := recover(); recovered != nil {
@@ -257,6 +267,6 @@ func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, 
 				return
 			}
 		}
-		mux.ServeHTTP(w, r)
-	}), nil
+		routedMux.ServeHTTP(w, r)
+	})), nil
 }

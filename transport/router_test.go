@@ -11,6 +11,10 @@ import (
 	"testing"
 
 	"github.com/StuHelper/stuhelper-platform/module"
+	"github.com/StuHelper/stuhelper-platform/telemetry"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/fx"
 )
 
@@ -174,8 +178,65 @@ func TestPanicDoesNotExposeDetails(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/example", nil))
-	if w.Code != 500 || strings.Contains(w.Body.String()+logs.String(), "private fixture detail") {
-		t.Fatal("panic detail exposed")
+	if w.Code != 500 || w.Header().Get("Content-Type") != "application/problem+json" || w.Header().Get("ETag") != "" || strings.Contains(w.Body.String()+logs.String(), "private fixture detail") {
+		t.Fatal("panic detail exposed or ETag preserved", w.Code, w.Header())
+	}
+}
+
+func TestPanicBeforeResponseClearsETag(t *testing.T) {
+	route := Route{Method: "GET", Path: "/api/v1/example", Module: "example", Capability: "example.read", Access: Public, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"stale"`)
+		panic("boom")
+	})}
+	h, err := NewHandler(registry(t, true), []Route{route}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/example", nil))
+	if w.Code != 500 || w.Header().Get("Content-Type") != "application/problem+json" || w.Header().Get("ETag") != "" {
+		t.Fatalf("code=%d header=%v body=%s", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+func TestNewHandlerRecordsHTTPRouteInMetricsAndSpans(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	obs, err := telemetry.New(telemetry.Config{ServiceName: "router-test", TraceExporter: exporter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = obs.Shutdown(context.Background()) })
+	route := Route{
+		Method: "GET", Path: "/api/v1/items/{id}", Module: "example", Capability: "example.read", Access: Public,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			JSON(w, 200, map[string]bool{"ok": true})
+		}),
+	}
+	h, err := NewHandler(registry(t, true), []Route{route}, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), obs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/items/42", nil))
+	if w.Code != 200 {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	metrics := httptest.NewRecorder()
+	h.ServeHTTP(metrics, httptest.NewRequest("GET", "/metrics", nil))
+	if metrics.Code != 200 || !strings.Contains(metrics.Body.String(), `http_route="/api/v1/items/{id}"`) {
+		t.Fatalf("missing http_route metric label: code=%d body=%s", metrics.Code, metrics.Body.String())
+	}
+	if err := obs.TracerProvider().(*sdktrace.TracerProvider).ForceFlush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	foundSpan := false
+	for _, span := range exporter.GetSpans() {
+		if span.SpanKind == oteltrace.SpanKindServer && strings.Contains(fmt.Sprint(span.Attributes), "/api/v1/items/{id}") {
+			foundSpan = true
+		}
+	}
+	if !foundSpan {
+		t.Fatal("server span missing http.route attribute")
 	}
 }
 
@@ -221,11 +282,11 @@ func TestUnknownAPIRouteAndMethodMismatchReturnJSONProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Unknown /api/v1/* path returns JSON 404 not_found with matching X-Request-ID.
+	// Unknown /api/v1/* path returns RFC 9457 404 not_found with matching X-Request-ID.
 	w404 := httptest.NewRecorder()
 	h.ServeHTTP(w404, httptest.NewRequest("GET", "/api/v1/unknown-endpoint", nil))
-	if w404.Code != 404 || !strings.HasPrefix(w404.Header().Get("Content-Type"), "application/json") {
-		t.Fatalf("expected JSON 404, got %d (%s): %s", w404.Code, w404.Header().Get("Content-Type"), w404.Body.String())
+	if w404.Code != 404 || w404.Header().Get("Content-Type") != "application/problem+json" {
+		t.Fatalf("expected problem+json 404, got %d (%s): %s", w404.Code, w404.Header().Get("Content-Type"), w404.Body.String())
 	}
 	reqID404 := w404.Header().Get("X-Request-ID")
 	if len(reqID404) != 32 || !strings.Contains(w404.Body.String(), `"code":"not_found"`) || !strings.Contains(w404.Body.String(), `"request_id":"`+reqID404+`"`) {

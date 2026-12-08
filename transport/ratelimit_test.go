@@ -61,3 +61,17 @@ func TestSourceLimiterFullTableSkipsUnexpiredRescanAndReclaimsAtEarliestExpiry(t
 		t.Fatal("expired slot was not reclaimed at earliestExpiry")
 	}
 }
+
+func TestSourceLimiterRefillsTokensWithinWindow(t *testing.T) {
+	now := time.Unix(1000, 0)
+	l := transport.SourceLimiter{Now: func() time.Time { return now }, Limit: 4, Window: time.Minute}
+	for range 4 {
+		if !l.Allow("one") {
+			t.Fatal("initial burst denied")
+		}
+	}
+	now = now.Add(15 * time.Second)
+	if !l.Allow("one") || l.Allow("one") {
+		t.Fatal("one token should refill after one quarter of the window")
+	}
+}

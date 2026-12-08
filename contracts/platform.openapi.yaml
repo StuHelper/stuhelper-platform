@@ -29,17 +29,38 @@ paths:
   /api/v1/system/capabilities:
     get:
       operationId: getCapabilities
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema:
+            type: string
       responses:
         '200':
           description: Currently available capabilities; grants no authority to the caller
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Capabilities'
+        '304':
+          description: The capability announcement matches the supplied If-None-Match precondition.
+          headers:
+            ETag:
+              schema:
+                type: string
+            Cache-Control:
+              schema:
+                type: string
         '503':
           description: The Platform module is unavailable (module_unavailable), or the capability evaluation did not finish within the request budget (capabilities_unavailable).
           content:
-            application/json:
+            application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
   /api/v1/admin/modules:
@@ -59,13 +80,13 @@ paths:
         '401':
           description: Authentication required
           content:
-            application/json:
+            application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '403':
           description: Permission denied
           content:
-            application/json:
+            application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '503':
@@ -81,7 +102,7 @@ components:
     Unavailable:
       description: Required module or identity/authorization adapter is unavailable
       content:
-        application/json:
+        application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
@@ -119,9 +140,25 @@ components:
           description: Current core health, independent of lifecycle state.
     Problem:
       type: object
-      required: [code, request_id]
+      required: [type, title, status, code, request_id]
       properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
         code:
+          type: string
+        subcode:
           type: string
         request_id:
           type: string
+        retry_after_seconds:
+          type: integer
+        challenge: {}
+        fields:
+          type: object
+          additionalProperties: true

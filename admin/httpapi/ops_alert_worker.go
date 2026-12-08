@@ -20,18 +20,18 @@ func OpsAlertWorkerHandler(s *a.Service, authenticate func(*http.Request) (strin
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		r, requestID, err := transport.EnsureRequestID(w, r)
+		r, _, err := transport.EnsureRequestID(w, r)
 		if err != nil || s == nil || authenticate == nil {
-			failure(w, requestID, a.ErrUnavailable)
+			failure(w, r, a.ErrUnavailable)
 			return
 		}
 		executor, err := authenticate(r)
 		if err != nil {
-			failure(w, requestID, err)
+			failure(w, r, err)
 			return
 		}
 		if r.URL.RawQuery != "" {
-			failure(w, requestID, a.ErrInvalid)
+			failure(w, r, a.ErrInvalid)
 			return
 		}
 		var out any
@@ -51,11 +51,11 @@ func OpsAlertWorkerHandler(s *a.Service, authenticate func(*http.Request) (strin
 			}
 		default:
 			w.Header().Set("Allow", "GET, HEAD, POST")
-			w.WriteHeader(http.StatusMethodNotAllowed)
+			transport.WriteProblem(w, r, transport.ProblemDetails{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed"})
 			return
 		}
 		if err != nil {
-			failure(w, requestID, err)
+			failure(w, r, err)
 			return
 		}
 		if r.Method == http.MethodHead {

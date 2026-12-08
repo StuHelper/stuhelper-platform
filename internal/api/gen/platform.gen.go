@@ -120,9 +120,22 @@ type ModuleStatusState string
 
 // Problem defines model for Problem.
 type Problem struct {
-	Code      string `json:"code"`
-	RequestId string `json:"request_id"`
+	Challenge         interface{}             `json:"challenge,omitempty"`
+	Code              string                  `json:"code"`
+	Detail            *string                 `json:"detail,omitempty"`
+	Fields            *map[string]interface{} `json:"fields,omitempty"`
+	RequestId         string                  `json:"request_id"`
+	RetryAfterSeconds *int                    `json:"retry_after_seconds,omitempty"`
+	Status            int                     `json:"status"`
+	Subcode           *string                 `json:"subcode,omitempty"`
+	Title             string                  `json:"title"`
+	Type              string                  `json:"type"`
 }
 
 // Unavailable defines model for Unavailable.
 type Unavailable = Problem
+
+// GetCapabilitiesParams defines parameters for GetCapabilities.
+type GetCapabilitiesParams struct {
+	IfNoneMatch *string `json:"If-None-Match,omitempty"`
+}

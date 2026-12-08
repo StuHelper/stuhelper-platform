@@ -109,3 +109,61 @@ CREATE TABLE platform.ops_alert_policy_receipts(
  reported_at timestamptz NOT NULL
 );
 REVOKE ALL ON platform.ops_alert_policy_revisions,platform.ops_alert_policy_outbox,platform.ops_alert_policy_receipts FROM PUBLIC;
+
+-- +migration 10
+CREATE TABLE platform.system_policies (
+ policy_key text NOT NULL,
+ school_id text NOT NULL,
+ value_json jsonb NOT NULL,
+ revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
+ updated_by text NOT NULL,
+ reason text NOT NULL,
+ updated_at timestamptz NOT NULL,
+ PRIMARY KEY(policy_key,school_id)
+);
+CREATE TABLE platform.system_policy_revisions (
+ policy_key text NOT NULL,
+ school_id text NOT NULL,
+ revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
+ value_json jsonb NOT NULL,
+ previous_value jsonb NOT NULL,
+ updated_by text NOT NULL,
+ reason text NOT NULL,
+ updated_at timestamptz NOT NULL,
+ PRIMARY KEY(policy_key,school_id,revision)
+);
+CREATE TABLE platform.policy_requests (
+ actor text NOT NULL,
+ request_key text NOT NULL,
+ digest text NOT NULL,
+ result jsonb NOT NULL,
+ created_at timestamptz NOT NULL,
+ PRIMARY KEY(actor,request_key)
+);
+CREATE INDEX IF NOT EXISTS platform_policy_requests_expiry ON platform.policy_requests(created_at);
+CREATE TABLE IF NOT EXISTS platform.outbox_events (
+ seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE NOT NULL,
+ id uuid PRIMARY KEY DEFAULT pg_catalog.uuidv7(),
+ topic text NOT NULL,
+ aggregate_id text NOT NULL,
+ revision bigint NOT NULL CHECK (revision > 0),
+ payload jsonb NOT NULL,
+ status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','dead_letter')),
+ attempts integer NOT NULL DEFAULT 0,
+ first_failed_at timestamptz,
+ next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS outbox_ready ON platform.outbox_events (next_attempt_at,seq) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS outbox_aggregate_order ON platform.outbox_events (aggregate_id,seq) WHERE status IN ('pending','dead_letter');
+CREATE TABLE IF NOT EXISTS platform.inbox_receipts (
+ event_id uuid PRIMARY KEY,
+ aggregate_key text NOT NULL,
+ revision bigint NOT NULL CHECK (revision > 0),
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE IF NOT EXISTS platform.inbox_revisions (
+ aggregate_key text PRIMARY KEY,
+ revision bigint NOT NULL CHECK (revision > 0)
+);
+REVOKE ALL ON platform.system_policies,platform.system_policy_revisions,platform.policy_requests,platform.outbox_events,platform.inbox_receipts,platform.inbox_revisions FROM PUBLIC;

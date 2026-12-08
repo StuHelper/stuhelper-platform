@@ -364,6 +364,7 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 	// keeping an existing configuration audit, then exercise the actual migration.
 	if _, err := owner.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('old','eligibility.set','school:content.enter','{}',now());
  DELETE FROM platform.schema_migrations WHERE version >= 2;
+ DROP TABLE platform.system_policies,platform.system_policy_revisions,platform.policy_requests,platform.outbox_events,platform.inbox_receipts,platform.inbox_revisions;
  DROP TABLE platform.ops_alert_policy_receipts,platform.ops_alert_policy_outbox,platform.ops_alert_policy_revisions;
  DROP TABLE platform.admin_grants,platform.admin_subjects,platform.admin_roles,platform.admin_requests;
  ALTER TABLE platform.audit DROP COLUMN school,DROP COLUMN group_id,DROP COLUMN module,DROP COLUMN reason,DROP COLUMN result`); err != nil {
@@ -387,7 +388,7 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 		`;REVOKE UPDATE,DELETE ON platform.admin_roles FROM ` + runtime +
 		`;REVOKE UPDATE ON platform.admin_requests,platform.audit,platform.eligibility_requests FROM ` + runtime +
 		`;REVOKE UPDATE,DELETE,TRUNCATE ON platform.ops_alert_policy_revisions,platform.ops_alert_policy_outbox FROM ` + runtime +
-		`;REVOKE DELETE,TRUNCATE ON platform.ops_alert_policy_receipts FROM ` + runtime); err != nil {
+		`;REVOKE DELETE,TRUNCATE ON platform.ops_alert_policy_receipts FROM ` + runtime + restrictPolicyTables(runtime)); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.CheckRuntime(ctx); err != nil {

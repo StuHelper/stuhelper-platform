@@ -37,6 +37,25 @@ test('HTTP adapters cannot skip services and repositories cannot depend on upper
   assert.equal(importError(platform, `${platform}/postgres`, `${platform}/admin`), undefined);
   assert.equal(importError(platform, `${platform}/admin/httpapi`, `${platform}/admin`), undefined);
 });
+test('platform infrastructure and policy respect public and persistence boundaries', () => {
+  for (const name of ['cache', 'outbox', 'policy', 'policy/httpapi', 'ratelimit', 'sdk/policy', 'telemetry']) {
+    assert.equal(importError(owner, `${owner}/bootstrap`, `${platform}/${name}`), undefined);
+  }
+  assert.match(importError(owner, `${owner}/postgres`, `${platform}/postgres/internal/policysql`), /Cross-module/);
+  assert.match(importError(owner, `${owner}/httpapi`, `${platform}/outbox`), /Non-repository package imports outbox/);
+  assert.match(importError(owner, `${owner}/service`, `${platform}/outbox`), /Non-repository package imports outbox/);
+  assert.match(importError(owner, `${owner}/reviews`, `${platform}/outbox`), /Non-repository package imports outbox/);
+  assert.match(importError(owner, `${owner}/internal/reviews`, `${platform}/outbox`), /Non-repository package imports outbox/);
+  assert.match(importError(owner, `${owner}/internal/reviews/postgres/httpapi`, `${platform}/outbox`), /Non-repository package imports outbox/);
+  assert.match(importError(owner, `${owner}/bootstrap/httpapi`, `${platform}/outbox`), /Non-repository package imports outbox/);
+  assert.match(importError(owner, owner, `${platform}/outbox`), /Non-repository package imports outbox/);
+  assert.equal(importError(owner, `${owner}/postgres`, `${platform}/outbox`), undefined);
+  assert.match(importError(platform, `${platform}/policy/httpapi`, `${platform}/postgres`), /Handler bypasses service/);
+  assert.match(importError(platform, `${platform}/policy`, `${platform}/outbox`), /concrete postgres adapter/);
+  assert.match(importError(platform, `${platform}/cache`, `${platform}/policy`), /higher layer/);
+  assert.equal(importError(platform, `${platform}/policy`, `${platform}/cache`), undefined);
+});
+
 test('Makefile gofmt check covers account and all non-generated Go packages', () => {
   const makefile = fs.readFileSync('Makefile', 'utf8');
   assert.ok(makefile.includes('account') || makefile.includes("find . -name '*.go'"), 'Makefile gofmt check must cover account package');

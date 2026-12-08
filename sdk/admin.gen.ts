@@ -324,10 +324,20 @@ export interface components {
             };
         };
         AdminError: {
+            type: string;
+            title: string;
+            status: number;
+            detail?: string;
             /** @enum {string} */
             code: "invalid_request" | "unauthenticated" | "forbidden" | "conflict" | "not_found" | "unavailable";
             /** @description 请求追踪标识，与响应头 X-Request-ID 一致。 */
-            request_id?: string;
+            request_id: string;
+            subcode?: string;
+            retry_after_seconds?: number;
+            challenge?: unknown;
+            fields?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * @description 审计提供方缺失原因分类。
@@ -474,7 +484,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -483,7 +493,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -492,7 +502,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 角色不存在 */
@@ -501,7 +511,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 授权修订号、角色定义或幂等请求冲突 */
@@ -510,7 +520,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -519,7 +529,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -554,7 +564,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -563,7 +573,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -572,7 +582,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -581,7 +591,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -616,7 +626,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -625,7 +635,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -634,7 +644,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 角色不存在 */
@@ -643,7 +653,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 授权修订号、角色定义或幂等请求冲突 */
@@ -652,7 +662,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -661,7 +671,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -692,7 +702,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -701,7 +711,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -710,7 +720,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 角色不存在 */
@@ -719,7 +729,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 授权修订号、角色定义或幂等请求冲突 */
@@ -728,7 +738,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -737,7 +747,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -774,7 +784,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -783,7 +793,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -792,7 +802,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 角色不存在 */
@@ -801,7 +811,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 授权修订号、角色定义或幂等请求冲突 */
@@ -810,7 +820,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -819,7 +829,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -856,7 +866,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -865,7 +875,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -874,7 +884,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 角色不存在 */
@@ -883,7 +893,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 授权修订号、角色定义或幂等请求冲突 */
@@ -892,7 +902,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -901,7 +911,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -939,7 +949,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -948,7 +958,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -957,7 +967,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 角色不存在 */
@@ -966,7 +976,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 授权修订号、角色定义或幂等请求冲突 */
@@ -975,7 +985,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -984,7 +994,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1026,7 +1036,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -1035,7 +1045,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -1044,7 +1054,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 角色不存在 */
@@ -1053,7 +1063,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 授权修订号、角色定义或幂等请求冲突 */
@@ -1062,7 +1072,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -1071,7 +1081,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1108,7 +1118,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -1117,7 +1127,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -1126,7 +1136,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -1135,7 +1145,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1172,7 +1182,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -1181,7 +1191,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -1190,7 +1200,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 角色不存在 */
@@ -1199,7 +1209,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 授权修订号、角色定义或幂等请求冲突 */
@@ -1208,7 +1218,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -1217,7 +1227,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1253,7 +1263,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 未登录 */
@@ -1262,7 +1272,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -1271,7 +1281,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 幂等请求摘要冲突 */
@@ -1280,7 +1290,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -1289,7 +1299,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1318,7 +1328,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 能力或范围不足 */
@@ -1327,7 +1337,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description 身份或数据库不可用 */
@@ -1336,7 +1346,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1365,7 +1375,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1374,7 +1384,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1383,7 +1393,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1392,7 +1402,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1427,7 +1437,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1436,7 +1446,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1445,7 +1455,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1454,7 +1464,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1463,7 +1473,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1492,7 +1502,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1501,7 +1511,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1510,7 +1520,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1519,7 +1529,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };
@@ -1552,7 +1562,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1561,7 +1571,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1570,7 +1580,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1579,7 +1589,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
             /** @description Stable sanitized error */
@@ -1588,7 +1598,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminError"];
+                    "application/problem+json": components["schemas"]["AdminError"];
                 };
             };
         };

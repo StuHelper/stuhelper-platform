@@ -349,7 +349,7 @@ func TestAuditHTTPGeneratedClientPartialResponse(t *testing.T) {
 	}
 	sources = []string{"unknown"}
 	response, err = client.ListPlatformOperationsWithResponse(ctx, &sdk.ListPlatformOperationsParams{Sources: &sources})
-	if err != nil || response.JSON400 == nil {
+	if err != nil || response.ApplicationproblemJSON400 == nil {
 		t.Fatal(response, err)
 	}
 }
