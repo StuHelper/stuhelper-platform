@@ -1,12 +1,12 @@
 # StuHelper Platform
 
-<!-- updated: 2026-12-02 -->
+<!-- updated: 2026-12-09 -->
 
-StuHelper 的公共 Go 框架，提供模块装配与可用性判断、HTTP 路由、动作资格、安装历史、管理员授权和操作记录汇总。产品入口由 stuhelper-backend 装配，业务模块与身份提供方通过公开接口接入。
+StuHelper 的公共 Go 框架，提供模块注册与可用性探测、HTTP 路由与 RFC 9457 `ProblemDetails` 错误处理、`OpenTelemetry Go SDK` 监控接入、PostgreSQL 18 公共 Outbox、动作资格求值、管理员角色授权及跨模块操作记录汇总。正式服务入口由私有 `stuhelper-backend` 组装，各业务模块通过公开接口接入。
 
 ## 本地运行与检查
 
-使用 Go 1.27.4、Node.js 24.22.1、pnpm 10.33.4 和 actionlint 1.7.12。完整检查还需要本机 PostgreSQL 工具。精确版本以仓库声明及[统一工具链清单](https://github.com/StuHelper/stuhelper/blob/develop/architecture/toolchains.yaml)为准。
+需要 Go 1.27.4、Node.js 24.22.1、pnpm 10.33.4、PostgreSQL 18 和 actionlint 1.7.12。精确版本见[工具链清单](https://github.com/StuHelper/stuhelper/blob/develop/architecture/toolchains.yaml)。
 
 ```bash
 make setup
@@ -25,13 +25,15 @@ bash scripts/check-with-postgres.sh
 
 检查脚本创建仅监听 Unix 套接字的临时 PostgreSQL 集群，自动设置 `STUHELPER_PLATFORM_TEST_DSN`、执行 `make check` 并清理集群。非 Debian 系统可以用 `STUHELPER_TEST_PG_BIN` 指定 PostgreSQL 程序目录。直接运行 `make check` 需要调用者提供隔离测试库。
 
-`make check` 默认使用 `GOWORK=off`，检查生成一致性、仓库规则、OpenAPI 及其兼容性、导入边界、脚本单测和 Go 格式，随后执行 vet、竞态测试、构建和工作流检查。场景与测试函数登记在 [module.yaml](module.yaml)。
+`make check` 默认设置 `GOWORK=off`，依次检查生成文件一致性、仓库规则、文档规则（`pnpm run check:docs`）、OpenAPI 兼容性、包导入边界、脚本单测和 Go 格式，随后执行 `go vet`、竞态测试、构建和工作流检查。场景与测试函数登记在 [module.yaml](module.yaml)。
 
 `make test` 仅运行 Go 竞态测试，也需要隔离测试库。契约兼容性默认与 `HEAD` 比较，可设置 `CONTRACT_BASE_REF=origin/develop` 检查候选变更。
 
-## 模块装配
+## 模块装配与公共设施
 
 `module.Definition` 声明模块标识、版本、接口主版本、必需依赖、可选依赖、能力级依赖和生命周期。`application.New` 接收模块、路由和访问控制适配器并通过 Fx 装配。模块启停在修改配置并重启后生效。
+
+框架统一挂载 `OpenTelemetry Go SDK`（`otelhttp`、`otelpgx` 与 `Prometheus` 指标）、`ETag` 条件请求协商辅助，以及封装了 `singleflight`、`hashicorp/golang-lru/v2/expirable` 和 `golang.org/x/time/rate` 的防击穿与限流工具。
 
 ```bash
 GOWORK=off go run ./examples/extension
@@ -55,16 +57,16 @@ make generate
 make check-generated
 ```
 
-生成脚本使用 oapi-codegen 和 openapi-typescript。接口变更先修改契约，再生成 Go 与 TypeScript SDK。Web 和 Admin 各自在快照中记录所用契约版本与提供方提交。产品依赖与生产组合由正式发行记录固定。详见[根仓发行](https://github.com/StuHelper/stuhelper/releases)。
+生成脚本使用 `oapi-codegen` 和 `openapi-typescript`。接口变更先修改契约，再生成 Go 代码并同步更新跨端 `@stuhelper/sdk`；Web、Admin 与微信小程序统一通过锁定版本的 `@stuhelper/sdk` 调用平台接口。正式发行组合见[根仓发行记录](https://github.com/StuHelper/stuhelper/releases)。
 
-`postgres` 在独立的 `platform` schema 保存资格规则、安装事实、审计和幂等回执。迁移身份与运行身份分开。生产宿主通过数据库就绪检查后提供流量。仓库就绪检查合并并发请求，默认缓存成功结果 1 秒。
+`postgres` 在独立的 `platform` schema 保存资格规则、安装事实、审计和幂等回执，并提供基于 PostgreSQL 18 `UUIDv7` 与 `FOR UPDATE SKIP LOCKED` 的公共事务 Outbox 实现供各业务模块复用。迁移身份与运行身份分开，生产宿主通过数据库就绪检查后接收流量。
 
 `eligibility` 以已验证的登录账号和调用方提供的业务事实求值。资料购买和会员购买分别配置，默认都要求校园资格，调整购买条件时下载规则和已有权益各自按原规则处理。发布课程评价的初始条件为校园资格和手机号。动作资格预检不会查询个人选课。
 
 资格配置来源依次为学校覆盖、全站配置和初始默认值。学校动作的规则版本同时记录本校修订和该动作的全站基准修订。保存覆盖或恢复继承须提交当前动作版本，过期版本返回 409。
 
-规则缓存最多 4,096 项，有效期最长 5 秒。当前进程写入或重置后会使缓存失效，读取失败时返回错误。
+规则缓存有效期与条目上限可通过配置调整，当前进程写入或重置后立即使本地缓存失效，读取失败时直接返回错误。
 
 安装事实独立于模块启停。经核实从未安装的模块可初始化为从未安装，安装事实只向已安装状态推进。每次都从数据库读取，记录缺失或读取失败时按未知处理。
 
-管理员授权、审计留存、宿主接入和验证范围见[管理角色与操作记录](docs/admin-operations.md)。项目级设计、规格与工作区说明见[StuHelper 文档导航](https://github.com/StuHelper/stuhelper/blob/develop/docs/README.md)。
+管理员授权、审计留存、宿主接入和验证范围见[管理角色与操作记录](docs/development/admin-operations.md)。项目级设计、规格与工作区说明见 [StuHelper 文档导航](https://github.com/StuHelper/stuhelper/blob/develop/docs/README.md)。

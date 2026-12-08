@@ -1,7 +1,7 @@
 ---
 type: development
 status: InReview
-updated: 2026-12-05
+updated: 2026-12-09
 ---
 
 # 管理角色与操作记录
@@ -10,7 +10,7 @@ updated: 2026-12-05
 
 Platform 提供角色模板、不可变角色定义、学校／群／业务模块授权、有效授权查询与跨模块操作记录。模块各自保存原始审计，通过公开查询接口返回脱敏摘要。规则见[管理角色与配置操作规格](https://github.com/StuHelper/stuhelper/blob/develop/docs/spec/admin-operations.md)。
 
-管理接口以 `/api/v1/platform/admin` 为前缀。Go SDK 位于 `sdk/admin`，TypeScript 类型位于 `sdk/admin.gen.ts`。版本以 OpenAPI 的 `info.version` 为准。[管理操作 OpenAPI](../contracts/admin.openapi.json)
+管理接口以 `/api/v1/platform/admin` 为前缀。Go SDK 位于 `sdk/admin`，TypeScript 类型位于 `sdk/admin.gen.ts`。版本以 OpenAPI 的 `info.version` 为准。[管理操作 OpenAPI](../../contracts/admin.openapi.json)
 
 ## 宿主与客户端接入
 
@@ -18,7 +18,7 @@ Platform 提供角色模板、不可变角色定义、学校／群／业务模�
 
 管理接口和所属业务 Service 从可信认证结果取得 `account.Principal`。业务 Service 将对象的真实学校、群和模块范围传入 `admin.Service.Evaluate`。服务端按当前规则检查每次操作，业务模块继续负责对象归属、资格和字段权限。
 
-Backend 注入当前会话与 Casdoor 账号身份，装配角色、授权和操作记录接口。已装配的业务模块通过各自的查询接口接入汇总。生产组合以 Ops 中登记的制品和槽位为准。[生产基线](https://github.com/StuHelper/stuhelper-ops/blob/develop/docs/development/production-baseline.md)
+Backend 注入当前会话与 Casdoor 账号身份，装配角色、授权和操作记录接口。已装配的业务模块通过各自的查询接口接入汇总。生产组合以 Ops 中登记的制品和槽位为准。[生产环境状态清单](https://github.com/StuHelper/stuhelper-ops/blob/develop/docs/development/production-baseline.md)
 
 Backend 使用当前会话、站点学校、生效规则和本人事实装配 `GET /api/v1/platform/eligibility-check`。登录用户可预检所属站点学校的动作。匿名请求返回 401，跨校及账号被拒绝的请求返回 403。
 
@@ -30,7 +30,7 @@ Admin 的角色管理页支持创建角色、查询有效授权、逐条授予�
 
 宿主根据当前有效身份认定部署登记的负责人及 Casdoor 目标组织的全站管理员。两者自动拥有所有能力与对象范围，包括模块以后新增的能力。其他管理员按显式授权求值。账号失效时拒绝访问，身份依赖故障时返回不可用。
 
-平台、学校、内容审核、资料、群和财务六类模板提供角色创建建议。响应的 `label_key` 采用 `platform.admin.role_template.<id>`，供客户端翻译内置模板名称。`name` 承载默认名称或自定义角色名。财务模板只建议配置读取能力。
+平台、学校、内容审核、资料、群和财务六类模板提供角色创建建议。响应的 `label_key` 采用 `platform.admin.role_template.<id>`，供客户端翻译内置模板名称。`name` 保存默认名称或自定义角色名。财务模板只建议配置读取能力。
 
 只有平台管理员可以创建角色。填写名称并选定能力后，服务端可生成角色标识。能力选择读取宿主当前注册的能力目录。角色定义上限和单账号有效授权上限各为 1,000。调整能力时创建新角色，再替换旧授权。
 
@@ -88,7 +88,7 @@ Backend 应将应参与但暂不可用的模块显式注册为缺失提供方。
 
 ## 验证记录
 
-Platform 检查生成一致性、契约、边界、竞态和构建。数据库测试使用临时 PostgreSQL 集群。场景和实际测试函数登记在 [module.yaml](../module.yaml)。
+Platform 检查生成一致性、契约、边界、竞态和构建。数据库测试使用临时 PostgreSQL 集群。场景和实际测试函数登记在 [module.yaml](../../module.yaml)。
 
 | 场景 | 测试范围 |
 | --- | --- |

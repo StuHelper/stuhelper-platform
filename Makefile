@@ -7,6 +7,7 @@ setup:
 check: check-generated
 	test -n "$(STUHELPER_PLATFORM_TEST_DSN)" || (echo "Use scripts/check-with-postgres.sh"; exit 1)
 	pnpm exec stuhelper-check repository
+	pnpm run check:docs
 	node scripts/check-contracts.mjs
 	node scripts/check-boundaries.mjs
 	node --test scripts/*.test.mjs
