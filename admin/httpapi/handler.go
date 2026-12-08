@@ -120,7 +120,7 @@ func decode(w http.ResponseWriter, r *http.Request, out any) error {
 	}
 	return decodeBody(w, r, out, 32768)
 }
-func failure(w http.ResponseWriter, requestID string, err error) {
+func failure(w http.ResponseWriter, r *http.Request, err error) {
 	code, status := "unavailable", 503
 	for _, v := range []struct {
 		err    error
@@ -131,32 +131,30 @@ func failure(w http.ResponseWriter, requestID string, err error) {
 			break
 		}
 	}
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "request_id": requestID})
+	transport.WriteProblem(w, r, transport.ProblemDetails{Status: status, Code: code})
 }
 func (h Handler) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	var reqID string
 	var idErr error
-	r, reqID, idErr = transport.EnsureRequestID(w, r)
+	r, _, idErr = transport.EnsureRequestID(w, r)
 	if idErr != nil {
-		failure(w, "", a.ErrUnavailable)
+		failure(w, r, a.ErrUnavailable)
 		return
 	}
 	if h.Authenticate == nil {
-		failure(w, reqID, a.ErrUnavailable)
+		failure(w, r, a.ErrUnavailable)
 		return
 	}
 	p, err := h.Authenticate(r)
 	if err != nil {
-		failure(w, reqID, err)
+		failure(w, r, err)
 		return
 	}
 	q, err := parseQuery(r)
 	if err != nil {
-		failure(w, reqID, err)
+		failure(w, r, err)
 		return
 	}
 	scope := a.Scope{School: q.Get("school"), Group: q.Get("group"), Module: q.Get("module")}
@@ -273,7 +271,7 @@ func (h Handler) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		failure(w, reqID, err)
+		failure(w, r, err)
 		return
 	}
 	if r.Method == "HEAD" {

@@ -49,6 +49,12 @@ func TestRuntimeCheckRequiresEligibilityWriteAndResetPrivileges(t *testing.T) {
 	}
 }
 
+func restrictPolicyTables(role string) string {
+	return `;REVOKE UPDATE,DELETE,TRUNCATE ON platform.system_policy_revisions,platform.inbox_receipts FROM ` + role +
+		`;REVOKE UPDATE,TRUNCATE ON platform.policy_requests FROM ` + role +
+		`;REVOKE DELETE,TRUNCATE ON platform.system_policies,platform.outbox_events,platform.inbox_revisions FROM ` + role
+}
+
 func setup(t *testing.T) (*p.Repository, *sql.DB) {
 	t.Helper()
 	dsn := os.Getenv("STUHELPER_PLATFORM_TEST_DSN")
@@ -79,7 +85,7 @@ func setup(t *testing.T) (*p.Repository, *sql.DB) {
 			t.Fatal(err)
 		}
 	}
-	if _, err = owner.Exec(`CREATE ROLE ` + role + ` LOGIN;REVOKE ALL ON SCHEMA public FROM PUBLIC;GRANT USAGE ON SCHEMA platform TO ` + role + `;GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA platform TO ` + role + `;GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO ` + role + `;REVOKE DELETE,TRUNCATE ON platform.ops_alert_policy_receipts FROM ` + role + `;REVOKE UPDATE,DELETE,TRUNCATE ON platform.ops_alert_policy_revisions,platform.ops_alert_policy_outbox FROM ` + role + `;REVOKE UPDATE,DELETE ON platform.admin_roles FROM ` + role + `;REVOKE UPDATE ON platform.audit,platform.eligibility_requests,platform.admin_requests FROM ` + role + `;CREATE SCHEMA foreign_data;CREATE TABLE foreign_data.secret(value text);`); err != nil {
+	if _, err = owner.Exec(`CREATE ROLE ` + role + ` LOGIN;REVOKE ALL ON SCHEMA public FROM PUBLIC;GRANT USAGE ON SCHEMA platform TO ` + role + `;GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA platform TO ` + role + `;GRANT USAGE ON ALL SEQUENCES IN SCHEMA platform TO ` + role + `;REVOKE DELETE,TRUNCATE ON platform.ops_alert_policy_receipts FROM ` + role + `;REVOKE UPDATE,DELETE,TRUNCATE ON platform.ops_alert_policy_revisions,platform.ops_alert_policy_outbox FROM ` + role + `;REVOKE UPDATE,DELETE ON platform.admin_roles FROM ` + role + `;REVOKE UPDATE ON platform.audit,platform.eligibility_requests,platform.admin_requests FROM ` + role + `;CREATE SCHEMA foreign_data;CREATE TABLE foreign_data.secret(value text);` + restrictPolicyTables(role)); err != nil {
 		t.Fatal(err)
 	}
 	runtime, err := sql.Open("pgx", dsn+" dbname="+name+" user="+role)

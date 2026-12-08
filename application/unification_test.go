@@ -98,7 +98,7 @@ func TestUnifiedRoutesPropagateRequestIDAndDistinguishErrors(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 	headerID := resp.Header.Get("X-Request-ID")
-	if resp.StatusCode != 401 || adminErr.Code != adminsdk.Unauthenticated || adminErr.RequestId == nil || *adminErr.RequestId != headerID || len(headerID) != 32 {
+	if resp.StatusCode != 401 || resp.Header.Get("Content-Type") != "application/problem+json" || adminErr.Code != adminsdk.Unauthenticated || adminErr.RequestId != headerID || len(headerID) != 32 {
 		t.Fatalf("unexpected admin error: status=%d headerID=%q body=%+v", resp.StatusCode, headerID, adminErr)
 	}
 
@@ -114,7 +114,7 @@ func TestUnifiedRoutesPropagateRequestIDAndDistinguishErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != 400 || eligErr.Code != sdk.InvalidRequest || eligErr.RequestId == nil || *eligErr.RequestId != resp.Header.Get("X-Request-ID") {
+	if resp.StatusCode != 400 || resp.Header.Get("Content-Type") != "application/problem+json" || eligErr.Code != sdk.InvalidRequest || eligErr.RequestId != resp.Header.Get("X-Request-ID") {
 		t.Fatalf("expected 400 invalid_request with request_id, got status=%d body=%+v", resp.StatusCode, eligErr)
 	}
 
@@ -131,7 +131,7 @@ func TestUnifiedRoutesPropagateRequestIDAndDistinguishErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != 400 || eligErr.Code != sdk.InvalidRule || eligErr.RequestId == nil || *eligErr.RequestId != resp.Header.Get("X-Request-ID") {
+	if resp.StatusCode != 400 || resp.Header.Get("Content-Type") != "application/problem+json" || eligErr.Code != sdk.InvalidRule || eligErr.RequestId != resp.Header.Get("X-Request-ID") {
 		t.Fatalf("expected 400 invalid_rule with request_id, got status=%d body=%+v", resp.StatusCode, eligErr)
 	}
 

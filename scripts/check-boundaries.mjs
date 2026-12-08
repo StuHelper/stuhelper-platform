@@ -7,23 +7,31 @@ const publicPlatformPackages = new Set([
   'admin',
   'admin/httpapi',
   'application',
+  'cache',
   'eligibility',
   'eligibility/httpapi',
   'module',
   'modulehistory',
+  'outbox',
+  'policy',
+  'policy/httpapi',
+  'ratelimit',
   'sdk',
   'sdk/admin',
+  'sdk/policy',
+  'telemetry',
   'transport',
 ]);
 
-const domainPackages = new Set(['account', 'admin', 'eligibility', 'module', 'modulehistory']);
+const domainPackages = new Set(['account', 'admin', 'eligibility', 'module', 'modulehistory', 'policy']);
+const infrastructurePackages = new Set(['cache', 'ratelimit', 'telemetry']);
 
 function isHandler(parts) {
   return parts.includes('handler') || parts.includes('httpapi') || parts[0] === 'transport';
 }
 
 function isRepository(parts) {
-  return parts.includes('repository') || parts.includes('postgres');
+  return parts.includes('repository') || parts.includes('postgres') || parts[0] === 'outbox';
 }
 
 function isUpperRuntime(parts) {
@@ -36,7 +44,14 @@ export function importError(owner, source, target) {
     const external = target.split('/').slice(3).join('/');
     const framework = target.startsWith('github.com/StuHelper/stuhelper-platform/') && publicPlatformPackages.has(external);
     const contract = /^(api|contracts)(\/|$)/.test(external);
-    if (!/^(cmd|examples)\//.test(local) && !framework && !contract) return `Cross-module implementation import: ${source} -> ${target}`;
+    if (!/^(cmd|examples)\//.test(local)) {
+      if (!framework && !contract) return `Cross-module implementation import: ${source} -> ${target}`;
+      if (target === 'github.com/StuHelper/stuhelper-platform/outbox') {
+        const localParts = local.split('/').filter(Boolean);
+        const allowed = !isHandler(localParts) && (isRepository(localParts) || localParts[0] === 'bootstrap');
+        if (!allowed) return `Non-repository package imports outbox directly: ${source} -> ${target}`;
+      }
+    }
     return undefined;
   }
   if (target === owner || target.startsWith(`${owner}/`)) {
@@ -44,9 +59,11 @@ export function importError(owner, source, target) {
     const toParts = (target === owner ? '' : target.slice(owner.length + 1)).split('/').filter(Boolean);
     if (fromParts[0] === 'cmd' || fromParts[0] === 'examples') return undefined;
     const fromDomainOrService = fromParts.includes('service') || (domainPackages.has(fromParts[0]) && !isHandler(fromParts) && !isRepository(fromParts));
+    if (owner === 'github.com/StuHelper/stuhelper-platform' && infrastructurePackages.has(fromParts[0]) &&
+        !infrastructurePackages.has(toParts[0])) return `Infrastructure depends on a higher layer: ${source} -> ${target}`;
     if (isHandler(fromParts) && isRepository(toParts)) return `Handler bypasses service: ${source} -> ${target}`;
     if (fromDomainOrService && (isHandler(toParts) || isUpperRuntime(toParts))) return `Service depends on handler: ${source} -> ${target}`;
-    if (fromDomainOrService && toParts.includes('postgres')) return `Service depends on concrete postgres adapter: ${source} -> ${target}`;
+    if (fromDomainOrService && (toParts.includes('postgres') || toParts[0] === 'outbox')) return `Service depends on concrete postgres adapter: ${source} -> ${target}`;
     if (isRepository(fromParts) && (isHandler(toParts) || isUpperRuntime(toParts) || toParts.includes('service'))) return `Repository depends on an upper layer: ${source} -> ${target}`;
   }
 }

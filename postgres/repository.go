@@ -222,11 +222,16 @@ func (r *Repository) Ready(ctx context.Context) error {
 const runtimePrivilegeCheckSQL = `SELECT
  (rolsuper OR rolcreaterole OR rolcreatedb
   OR has_schema_privilege(current_user,'platform','CREATE')
-  OR has_table_privilege(current_user,'platform.audit','UPDATE')
-  OR has_table_privilege(current_user,'platform.eligibility_requests','UPDATE')
-  OR has_table_privilege(current_user,'platform.admin_roles','UPDATE')
+  OR has_any_column_privilege(current_user,'platform.audit','UPDATE')
+  OR has_any_column_privilege(current_user,'platform.eligibility_requests','UPDATE')
+  OR has_any_column_privilege(current_user,'platform.admin_roles','UPDATE')
   OR has_table_privilege(current_user,'platform.admin_roles','DELETE')
-  OR has_table_privilege(current_user,'platform.admin_requests','UPDATE')),
+  OR has_any_column_privilege(current_user,'platform.admin_requests','UPDATE')
+  OR has_any_column_privilege(current_user,'platform.policy_requests','UPDATE')
+  OR has_any_column_privilege(current_user,'platform.system_policy_revisions','UPDATE')
+  OR has_any_column_privilege(current_user,'platform.inbox_receipts','UPDATE')
+  OR has_any_column_privilege(current_user,'platform.ops_alert_policy_revisions','UPDATE')
+  OR has_any_column_privilege(current_user,'platform.ops_alert_policy_outbox','UPDATE')),
  (has_schema_privilege(current_user,'platform','USAGE')
   AND has_table_privilege(current_user,'platform.configuration','SELECT')
   AND has_table_privilege(current_user,'platform.configuration','UPDATE')
@@ -263,6 +268,28 @@ const runtimePrivilegeCheckSQL = `SELECT
   AND has_table_privilege(current_user,'platform.audit_snapshots','INSERT')
   AND has_table_privilege(current_user,'platform.audit_snapshots','UPDATE')
   AND has_table_privilege(current_user,'platform.audit_snapshots','DELETE')
+  AND has_table_privilege(current_user,'platform.system_policies','SELECT')
+  AND has_table_privilege(current_user,'platform.system_policies','INSERT')
+  AND has_table_privilege(current_user,'platform.system_policies','UPDATE')
+  AND NOT has_table_privilege(current_user,'platform.system_policies','DELETE,TRUNCATE')
+  AND has_table_privilege(current_user,'platform.system_policy_revisions','SELECT')
+  AND has_table_privilege(current_user,'platform.system_policy_revisions','INSERT')
+  AND NOT has_table_privilege(current_user,'platform.system_policy_revisions','DELETE,TRUNCATE')
+  AND has_table_privilege(current_user,'platform.policy_requests','SELECT')
+  AND has_table_privilege(current_user,'platform.policy_requests','INSERT')
+  AND has_table_privilege(current_user,'platform.policy_requests','DELETE')
+  AND NOT has_table_privilege(current_user,'platform.policy_requests','TRUNCATE')
+  AND has_table_privilege(current_user,'platform.outbox_events','SELECT')
+  AND has_table_privilege(current_user,'platform.outbox_events','INSERT')
+  AND has_table_privilege(current_user,'platform.outbox_events','UPDATE')
+  AND NOT has_table_privilege(current_user,'platform.outbox_events','DELETE,TRUNCATE')
+  AND has_table_privilege(current_user,'platform.inbox_receipts','SELECT')
+  AND has_table_privilege(current_user,'platform.inbox_receipts','INSERT')
+  AND NOT has_table_privilege(current_user,'platform.inbox_receipts','DELETE,TRUNCATE')
+  AND has_table_privilege(current_user,'platform.inbox_revisions','SELECT')
+  AND has_table_privilege(current_user,'platform.inbox_revisions','INSERT')
+  AND has_table_privilege(current_user,'platform.inbox_revisions','UPDATE')
+  AND NOT has_table_privilege(current_user,'platform.inbox_revisions','DELETE,TRUNCATE')
   AND has_table_privilege(current_user,'platform.ops_alert_policy_revisions','SELECT')
   AND has_table_privilege(current_user,'platform.ops_alert_policy_revisions','INSERT')
   AND NOT has_table_privilege(current_user,'platform.ops_alert_policy_revisions','UPDATE,DELETE,TRUNCATE')
@@ -301,7 +328,7 @@ func (r *Repository) CheckRuntime(ctx context.Context) error {
 	return nil
 }
 
-// Cleanup removes at most 400 expired records per call. Current configuration
+// Cleanup removes at most 500 expired records per call. Current configuration
 // and installation facts have no count cap and are never removed by retention.
 func (r *Repository) Cleanup(ctx context.Context, now time.Time) (int64, error) {
 	call, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -321,6 +348,7 @@ func (r *Repository) Cleanup(ctx context.Context, now time.Time) (int64, error) 
 		{`DELETE FROM platform.eligibility_requests WHERE (actor,key) IN (SELECT actor,key FROM platform.eligibility_requests WHERE created_at <= $1 ORDER BY created_at LIMIT 100)`, now.Add(-24 * time.Hour), false},
 		{`DELETE FROM platform.audit_snapshots WHERE slot IN (SELECT slot FROM platform.audit_snapshots WHERE created_at <= $1 ORDER BY created_at LIMIT 100)`, now.Add(-24 * time.Hour), false},
 		{`DELETE FROM platform.admin_requests WHERE (actor,key) IN (SELECT actor,key FROM platform.admin_requests WHERE created_at <= $1 ORDER BY created_at LIMIT 100)`, now.Add(-24 * time.Hour), false},
+		{`DELETE FROM platform.policy_requests WHERE (actor,request_key) IN (SELECT actor,request_key FROM platform.policy_requests WHERE created_at <= $1 ORDER BY created_at LIMIT 100)`, now.Add(-24 * time.Hour), false},
 		{`DELETE FROM platform.audit WHERE id IN (SELECT id FROM platform.audit WHERE created_at <= $1 ORDER BY created_at LIMIT 100)`, now.AddDate(-1, 0, 0), true},
 	} {
 		result, err := tx.ExecContext(call, query.sql, query.cutoff)

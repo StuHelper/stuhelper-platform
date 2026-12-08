@@ -97,9 +97,10 @@ func TestAdminRouteAndDependencyFailuresMatchContract(t *testing.T) {
 				Code      string `json:"code"`
 				RequestID string `json:"request_id"`
 			}
-			if w.Code != http.StatusServiceUnavailable || json.Unmarshal(w.Body.Bytes(), &result) != nil ||
+			if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/problem+json" ||
+				json.Unmarshal(w.Body.Bytes(), &result) != nil ||
 				result.Code != "unavailable" || result.RequestID == "" || result.RequestID != w.Header().Get("X-Request-ID") {
-				t.Fatalf("failure does not match contract: %d %s", w.Code, w.Body.String())
+				t.Fatalf("failure does not match contract: %d %s %s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
 			}
 			if entered != (len(check.enabled) > 0) {
 				t.Fatalf("unexpected handler invocation: %t", entered)

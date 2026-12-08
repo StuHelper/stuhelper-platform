@@ -2,30 +2,50 @@ package eligibility
 
 import (
 	"context"
+	"errors"
+
+	"github.com/StuHelper/stuhelper-platform/cache"
+	"github.com/StuHelper/stuhelper-platform/policy"
 	"slices"
 	"sync"
 	"time"
 )
 
-// CachedRules keeps effective rules for at most five seconds. All local writes
-// invalidate the cache, including writes whose commit result is unknown.
+// CachedRules caches successful effective rules and invalidates after local writes.
 type CachedRules struct {
-	Repo    Repository
-	Now     func() time.Time
-	mu      sync.Mutex
-	epoch   uint64
-	entries map[[2]string]cachedRule
-}
-type cachedRule struct {
-	rule  Rule
-	until time.Time
+	Repo     Repository
+	Now      func() time.Time
+	Policies *policy.Store
+
+	mu         sync.Mutex
+	ttl        time.Duration
+	maxEntries int
+	rules      *cache.ReadThroughCache[[2]string, Rule]
 }
 
-func (c *CachedRules) now() time.Time {
-	if c.Now != nil {
-		return c.Now()
+func (c *CachedRules) ruleCache(ctx context.Context) (*cache.ReadThroughCache[[2]string, Rule], error) {
+	seconds, entries := policy.EligibilityCacheTTLSecondsDefault, policy.EligibilityCacheMaxEntriesDefault
+	if c.Policies != nil {
+		ttl := policy.Getter[int]{Store: c.Policies, Key: policy.EligibilityCacheTTLKey}
+		capacity := policy.Getter[int]{Store: c.Policies, Key: policy.EligibilityCacheMaxEntriesKey}
+		var err error
+		seconds, err = ttl.Get(ctx, "")
+		if err != nil {
+			return nil, errors.Join(ErrUnavailable, err)
+		}
+		entries, err = capacity.Get(ctx, "")
+		if err != nil {
+			return nil, errors.Join(ErrUnavailable, err)
+		}
 	}
-	return time.Now()
+	ttl := time.Duration(seconds) * time.Second
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.rules == nil || c.ttl != ttl || c.maxEntries != entries {
+		c.rules = cache.New[[2]string, Rule](entries, ttl, c.Now)
+		c.ttl, c.maxEntries = ttl, entries
+	}
+	return c.rules, nil
 }
 
 func copyRule(r Rule) Rule {
@@ -42,8 +62,9 @@ func copyRule(r Rule) Rule {
 func (c *CachedRules) Invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.epoch++
-	c.entries = nil
+	if c.rules != nil {
+		c.rules.InvalidateAll()
+	}
 }
 
 func (c *CachedRules) Effective(ctx context.Context, action, school string) (Rule, error) {
@@ -53,31 +74,18 @@ func (c *CachedRules) Effective(ctx context.Context, action, school string) (Rul
 	if c.Repo == nil {
 		return Rule{}, ErrUnavailable
 	}
-	key := [2]string{action, school}
-	now := c.now()
-	c.mu.Lock()
-	entry, ok := c.entries[key]
-	epoch := c.epoch
-	c.mu.Unlock()
-	if ok && now.Before(entry.until) {
-		return copyRule(entry.rule), nil
-	}
-	r, err := c.Repo.Effective(ctx, action, school)
+	rules, err := c.ruleCache(ctx)
 	if err != nil {
 		return Rule{}, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.epoch == epoch {
-		if len(c.entries) >= 4096 {
-			c.entries = nil
-		}
-		if c.entries == nil {
-			c.entries = map[[2]string]cachedRule{}
-		}
-		c.entries[key] = cachedRule{copyRule(r), now.Add(5 * time.Second)}
+	rule, err := rules.Get(ctx, [2]string{action, school}, func(ctx context.Context) (Rule, error) {
+		v, err := c.Repo.Effective(ctx, action, school)
+		return copyRule(v), err
+	})
+	if err != nil {
+		return Rule{}, err
 	}
-	return r, nil
+	return copyRule(rule), nil
 }
 
 func (c *CachedRules) SchoolRules(ctx context.Context, school string) (Configuration, error) {

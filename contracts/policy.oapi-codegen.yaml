@@ -1,0 +1,6 @@
+package: policysdk
+generate:
+  models: true
+  client: true
+  std-http-server: true
+  strict-server: true

@@ -96,8 +96,7 @@ func writeFailure(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, e.ErrConflict):
 		code, status = "conflict", 409
 	}
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "request_id": transport.RequestID(r.Context())})
+	transport.WriteProblem(w, r, transport.ProblemDetails{Status: status, Code: code})
 }
 
 func decodeIdempotentJSON(w http.ResponseWriter, r *http.Request, out any) error {
@@ -115,8 +114,7 @@ func decodeIdempotentJSON(w http.ResponseWriter, r *http.Request, out any) error
 func (h Handler) serveCheck(w http.ResponseWriter, r *http.Request, actor string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		w.WriteHeader(405)
-		_ = json.NewEncoder(w).Encode(map[string]string{"code": "method_not_allowed", "request_id": transport.RequestID(r.Context())})
+		transport.WriteProblem(w, r, transport.ProblemDetails{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed"})
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
@@ -190,8 +188,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != "GET" && r.Method != "HEAD" && (action == "" || r.Method != "PUT" && r.Method != "DELETE") {
 		w.Header().Set("Allow", allowed)
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		_ = json.NewEncoder(w).Encode(map[string]string{"code": "method_not_allowed", "request_id": transport.RequestID(r.Context())})
+		transport.WriteProblem(w, r, transport.ProblemDetails{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed"})
 		return
 	}
 	if err = h.Authorize(r.Context(), actor, school); err != nil {

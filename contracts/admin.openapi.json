@@ -33,7 +33,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -43,7 +43,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -53,7 +53,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -63,7 +63,7 @@
           "404": {
             "description": "角色不存在",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -73,7 +73,7 @@
           "409": {
             "description": "授权修订号、角色定义或幂等请求冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -83,7 +83,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -161,7 +161,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -171,7 +171,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -181,7 +181,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -191,7 +191,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -234,7 +234,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -244,7 +244,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -254,7 +254,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -264,7 +264,7 @@
           "404": {
             "description": "角色不存在",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -274,7 +274,7 @@
           "409": {
             "description": "授权修订号、角色定义或幂等请求冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -284,7 +284,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -340,7 +340,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -350,7 +350,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -360,7 +360,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -370,7 +370,7 @@
           "404": {
             "description": "角色不存在",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -380,7 +380,7 @@
           "409": {
             "description": "授权修订号、角色定义或幂等请求冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -390,7 +390,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -445,7 +445,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -455,7 +455,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -465,7 +465,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -475,7 +475,7 @@
           "404": {
             "description": "角色不存在",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -485,7 +485,7 @@
           "409": {
             "description": "授权修订号、角色定义或幂等请求冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -495,7 +495,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -558,7 +558,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -568,7 +568,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -578,7 +578,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -588,7 +588,7 @@
           "404": {
             "description": "角色不存在",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -598,7 +598,7 @@
           "409": {
             "description": "授权修订号、角色定义或幂等请求冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -608,7 +608,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -693,7 +693,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -703,7 +703,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -713,7 +713,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -723,7 +723,7 @@
           "404": {
             "description": "角色不存在",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -733,7 +733,7 @@
           "409": {
             "description": "授权修订号、角色定义或幂等请求冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -743,7 +743,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -891,7 +891,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -901,7 +901,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -911,7 +911,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -921,7 +921,7 @@
           "404": {
             "description": "角色不存在",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -931,7 +931,7 @@
           "409": {
             "description": "授权修订号、角色定义或幂等请求冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -941,7 +941,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1052,7 +1052,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1062,7 +1062,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1072,7 +1072,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1082,7 +1082,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1147,7 +1147,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1157,7 +1157,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1167,7 +1167,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1177,7 +1177,7 @@
           "404": {
             "description": "角色不存在",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1187,7 +1187,7 @@
           "409": {
             "description": "授权修订号、角色定义或幂等请求冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1197,7 +1197,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1253,7 +1253,7 @@
           "400": {
             "description": "参数错误",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1263,7 +1263,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1273,7 +1273,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1283,7 +1283,7 @@
           "409": {
             "description": "幂等请求摘要冲突",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1293,7 +1293,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1334,7 +1334,7 @@
           "401": {
             "description": "未登录",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1344,7 +1344,7 @@
           "403": {
             "description": "能力或范围不足",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1354,7 +1354,7 @@
           "503": {
             "description": "身份或数据库不可用",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1388,7 +1388,7 @@
           "400": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1398,7 +1398,7 @@
           "401": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1408,7 +1408,7 @@
           "403": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1418,7 +1418,7 @@
           "503": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1450,7 +1450,7 @@
           "400": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1460,7 +1460,7 @@
           "401": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1470,7 +1470,7 @@
           "403": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1480,7 +1480,7 @@
           "409": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1490,7 +1490,7 @@
           "503": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1547,7 +1547,7 @@
           "400": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1557,7 +1557,7 @@
           "401": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1567,7 +1567,7 @@
           "403": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1577,7 +1577,7 @@
           "503": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1609,7 +1609,7 @@
           "400": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1619,7 +1619,7 @@
           "401": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1629,7 +1629,7 @@
           "403": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1639,7 +1639,7 @@
           "409": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -1649,7 +1649,7 @@
           "503": {
             "description": "Stable sanitized error",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/AdminError"
                 }
@@ -2015,6 +2015,18 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string"
+          },
           "code": {
             "type": "string",
             "enum": [
@@ -2029,10 +2041,25 @@
           "request_id": {
             "type": "string",
             "description": "请求追踪标识，与响应头 X-Request-ID 一致。"
+          },
+          "subcode": {
+            "type": "string"
+          },
+          "retry_after_seconds": {
+            "type": "integer"
+          },
+          "challenge": {},
+          "fields": {
+            "type": "object",
+            "additionalProperties": {}
           }
         },
         "required": [
-          "code"
+          "type",
+          "title",
+          "status",
+          "code",
+          "request_id"
         ]
       },
       "AdminMissingReason": {

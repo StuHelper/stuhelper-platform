@@ -92,8 +92,18 @@ export interface components {
             health?: "available" | "unavailable" | "disabled";
         };
         Problem: {
+            type: string;
+            title: string;
+            status: number;
+            detail?: string;
             code: string;
+            subcode?: string;
             request_id: string;
+            retry_after_seconds?: number;
+            challenge?: unknown;
+            fields?: {
+                [key: string]: unknown;
+            };
         };
     };
     responses: {
@@ -103,7 +113,7 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
-                "application/json": components["schemas"]["Problem"];
+                "application/problem+json": components["schemas"]["Problem"];
             };
         };
     };
@@ -158,7 +168,9 @@ export interface operations {
     getCapabilities: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "If-None-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -167,11 +179,22 @@ export interface operations {
             /** @description Currently available capabilities; grants no authority to the caller */
             200: {
                 headers: {
+                    ETag?: string;
+                    "Cache-Control"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["Capabilities"];
                 };
+            };
+            /** @description The capability announcement matches the supplied If-None-Match precondition. */
+            304: {
+                headers: {
+                    ETag?: string;
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The Platform module is unavailable (module_unavailable), or the capability evaluation did not finish within the request budget (capabilities_unavailable). */
             503: {
@@ -179,7 +202,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
@@ -208,7 +231,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Permission denied */
@@ -217,7 +240,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             503: components["responses"]["Unavailable"];

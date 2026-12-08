@@ -14,6 +14,9 @@ import (
 
 	"github.com/StuHelper/stuhelper-platform/internal/composition"
 	"github.com/StuHelper/stuhelper-platform/module"
+	"github.com/StuHelper/stuhelper-platform/policy"
+	policyhttp "github.com/StuHelper/stuhelper-platform/policy/httpapi"
+	"github.com/StuHelper/stuhelper-platform/telemetry"
 	"github.com/StuHelper/stuhelper-platform/transport"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
@@ -49,6 +52,10 @@ type Modules struct {
 	Routes        []transport.Route
 	Authenticator transport.Authenticator
 	Authorizer    transport.Authorizer
+	// Telemetry, if supplied, is owned by this application lifecycle.
+	Telemetry           *telemetry.Telemetry
+	Policies            *policy.Store
+	PolicyAuthorization policyhttp.Authorizer
 }
 
 func New(config Config, modules Modules) (*fx.App, error) {
@@ -58,6 +65,13 @@ func New(config Config, modules Modules) (*fx.App, error) {
 	platform, err := composition.Platform()
 	if err != nil {
 		return nil, err
+	}
+	// A capability is announced only when the host has mounted its routes.
+	hasPolicy := modules.Policies != nil || slices.ContainsFunc(modules.Routes, func(route transport.Route) bool {
+		return route.Module == "platform" && route.Capability == policy.Capability
+	})
+	if !hasPolicy {
+		platform.Descriptor.Capabilities = slices.DeleteFunc(platform.Descriptor.Capabilities, func(name string) bool { return name == policy.Capability })
 	}
 	if modules.PlatformReady != nil {
 		platform.Ready = modules.PlatformReady
@@ -74,8 +88,14 @@ func New(config Config, modules Modules) (*fx.App, error) {
 			transport.JSON(w, 200, registry.StatusesContext(r.Context()))
 		})},
 	}
+	if modules.Policies != nil {
+		if modules.PolicyAuthorization == nil || modules.Authenticator == nil {
+			return nil, errors.New("policies require a live identity adapter and admin authorization")
+		}
+		routes = append(routes, policyhttp.NewRoutes(modules.Policies, modules.Authenticator, modules.PolicyAuthorization)...)
+	}
 	routes = append(routes, modules.Routes...)
-	handler, err := transport.NewHandler(registry, routes, modules.Authenticator, modules.Authorizer, logger)
+	handler, err := transport.NewHandler(registry, routes, modules.Authenticator, modules.Authorizer, logger, modules.Telemetry)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +107,13 @@ func New(config Config, modules Modules) (*fx.App, error) {
 		}),
 		fx.StartTimeout(15*time.Second), fx.StopTimeout(15*time.Second),
 		fx.Invoke(func(lc fx.Lifecycle, shutdown fx.Shutdowner) {
+			if modules.Telemetry != nil {
+				lc.Append(fx.Hook{OnStop: modules.Telemetry.Shutdown})
+			}
 			registry.RegisterLifecycle(lc)
+			if modules.Policies != nil {
+				registerPolicyInvalidation(lc, modules.Policies)
+			}
 			server := &http.Server{Addr: config.Address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 16}
 			lc.Append(fx.Hook{
 				OnStart: func(context.Context) error {
@@ -127,4 +153,30 @@ func New(config Config, modules Modules) (*fx.App, error) {
 		}),
 	)
 	return application, application.Err()
+}
+
+// Register the listener before opening HTTP traffic and stop it before closing the pool.
+func registerPolicyInvalidation(lc fx.Lifecycle, store *policy.Store) {
+	var cancel context.CancelFunc
+	done := make(chan struct{})
+	lc.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			var listener context.Context
+			listener, cancel = context.WithCancel(context.Background())
+			go func() {
+				defer close(done)
+				_ = store.RunInvalidation(listener)
+			}()
+			return nil
+		},
+		OnStop: func(ctx context.Context) error {
+			cancel()
+			select {
+			case <-done:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
 }

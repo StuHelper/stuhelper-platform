@@ -8,6 +8,7 @@ capabilities:
   - platform.status
   - platform.modules
   - platform.ops-alert-policy.manage
+  - platform.policies.manage
 capability_requires: {}
 scenario_tests:
   OPS-ALERT-POLICY-01:
@@ -16,7 +17,33 @@ scenario_tests:
     - application/app_test.go#TestCapabilityEndpointRejectsIncompleteProbeAndRecovers
   AE-SD-01:
     - eligibility/preview_test.go#TestEligibilityPreflightBatchAndDegradedFacts
+  MP-01:
+    - outbox/outbox_test.go#TestTransactionalNotificationAndInbox
+  MP-07:
+    - outbox/outbox_test.go#TestTransactionalNotificationAndInbox
+    - outbox/outbox_test.go#TestRelayRunWakesAndRecoversListener
+  MP-08:
+    - outbox/outbox_test.go#TestConcurrentRelayOrderRetryAndDeadLetter
+  MP-06:
+    - outbox/outbox_test.go#TestSchemaIdentifierValidation
+    - outbox/outbox_test.go#TestRestrictedRuntimeCannotReadAnotherQueue
+  AO-11:
+    - postgres/policies_test.go#TestPolicyAdminHTTPValidationAuthorizationAndRollback
+    - postgres/policies_test.go#TestPolicyTransactionsConcurrencyAndNotify
+    - policy/httpapi/handler_test.go#TestPolicyRoutesDependencyAndAuthFailures
+    - policy/httpapi/handler_test.go#TestPolicyRoutesQueryAndWriteInputValidation
+    - policy/registry_test.go#TestDescriptorValidationAndImmutableRegistry
+    - policy/registry_test.go#TestReadFallbackRequiresExplicitOptIn
   PLAT-CONFIG-01:
+    - cache/cache_test.go#TestReadThroughCoalescesAndInvalidatesInFlight
+    - transport/conditional_test.go#TestConditionalJSONChecksLivePermissionBeforeETag
+    - transport/conditional_test.go#TestWriteProblemSetsRFC9457Headers
+    - transport/conditional_test.go#TestCapabilitiesHandlerUsesPublicStrongETag
+    - ratelimit/limiter_test.go#TestLimiterBurstRefillSaturationEvictionAndMonotonicClock
+    - transport/ratelimit_test.go#TestSourceLimiterRefillsTokensWithinWindow
+    - telemetry/telemetry_test.go#TestHTTPMetricsAndDatabaseTraceRedaction
+    - postgres/policies_test.go#TestPolicyMigrationAndRuntimePrivileges
+    - postgres/policies_test.go#TestEligibilityUsesLivePolicyCacheSettings
     - postgres/integration_test.go#TestRuntimeCheckRequiresEligibilityWriteAndResetPrivileges
     - transport/router_test.go#TestExplicitHeadRouteUsesItsOwnProtectedHandler
     - transport/router_test.go#TestUnknownAPIRouteAndMethodMismatchReturnJSONProblem

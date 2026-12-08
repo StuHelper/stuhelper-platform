@@ -2,7 +2,10 @@ package transport
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/StuHelper/stuhelper-platform/internal/api/gen"
@@ -19,6 +22,12 @@ func CapabilitiesHandler(registry *module.Registry) http.Handler {
 			problem(w, r, http.StatusServiceUnavailable, "capabilities_unavailable")
 			return
 		}
-		JSON(w, http.StatusOK, gen.Capabilities{ApiVersion: gen.N1, Capabilities: capabilities})
+		revision := sha256.Sum256([]byte(strings.Join(capabilities, "\x00")))
+		RespondConditionalJSON(w, r, ConditionalOptions{
+			ScopeVary: "system/capabilities", ETagRevision: hex.EncodeToString(revision[:]), Public: true,
+			ComputeBody: func() (any, error) {
+				return gen.Capabilities{ApiVersion: gen.N1, Capabilities: capabilities}, nil
+			},
+		})
 	})
 }

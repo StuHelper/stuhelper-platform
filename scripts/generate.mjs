@@ -26,6 +26,13 @@ export const contractTargets = [
     generate: 'types,client',
   },
   {
+    name: 'policy',
+    spec: 'contracts/policy.openapi.json',
+    goOutput: 'sdk/policy/policy.gen.go',
+    tsOutput: 'sdk/policy.gen.ts',
+    codegenConfig: 'contracts/policy.oapi-codegen.yaml',
+  },
+  {
     name: 'platform',
     spec: 'contracts/platform.openapi.yaml',
     goOutput: 'internal/api/gen/platform.gen.go',
