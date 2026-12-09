@@ -41,7 +41,7 @@ func TestConditionalJSONChecksLivePermissionBeforeETag(t *testing.T) {
 	}
 	w := get("")
 	tag := w.Header().Get("ETag")
-	if w.Code != 200 || tag == "" || w.Header().Get("Cache-Control") != "private, no-cache" || w.Header().Get("Vary") != "Cookie, Authorization, Accept-Language, X-Review-Text-Encoding" {
+	if w.Code != 200 || tag == "" || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "private, no-cache" || w.Header().Get("Vary") != "Cookie, Authorization, Accept-Language, X-Review-Text-Encoding" {
 		t.Fatal(w.Code, w.Header())
 	}
 	if w := get("W/" + tag); w.Code != 304 || w.Body.Len() != 0 || calls != 1 {

@@ -51,7 +51,7 @@ func RespondConditionalJSON(w http.ResponseWriter, r *http.Request, o Conditiona
 		WriteProblem(w, r, ProblemDetails{Status: 500, Code: "internal_error"})
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(encoded)
