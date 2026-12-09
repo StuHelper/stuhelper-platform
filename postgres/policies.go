@@ -7,7 +7,7 @@ import (
 
 	"github.com/StuHelper/stuhelper-platform/outbox"
 	"github.com/StuHelper/stuhelper-platform/policy"
-	"github.com/StuHelper/stuhelper-platform/postgres/internal/policysql"
+	"github.com/StuHelper/stuhelper-platform/postgres/internal/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,11 +28,11 @@ type PolicyRepository struct {
 }
 
 func (r PolicyRepository) Effective(ctx context.Context, target policy.Target) (policy.Persisted, error) {
-	return (policyReader{policysql.New(r.Pool)}).Effective(ctx, target)
+	return (policyReader{db.New(r.Pool)}).Effective(ctx, target)
 }
 
 func (r PolicyRepository) History(ctx context.Context, t policy.Target, before int64, limit int) ([]policy.Revision, error) {
-	rows, err := policysql.New(r.Pool).PolicyHistory(ctx, policysql.PolicyHistoryParams{
+	rows, err := db.New(r.Pool).PolicyHistory(ctx, db.PolicyHistoryParams{
 		PolicyKey: t.Key, SchoolID: t.SchoolID, BeforeRevision: before, PageSize: int32(limit),
 	})
 	if err != nil {
@@ -48,7 +48,7 @@ func (r PolicyRepository) History(ctx context.Context, t policy.Target, before i
 
 func (r PolicyRepository) Transact(ctx context.Context, apply func(policy.Transaction) error) error {
 	return pgx.BeginTxFunc(ctx, r.Pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		q := policysql.New(tx)
+		q := db.New(tx)
 		return apply(policyTx{policyReader: policyReader{q}, tx: tx})
 	})
 }
@@ -72,10 +72,10 @@ func (r PolicyRepository) Listen(ctx context.Context, change func(string)) error
 	}
 }
 
-type policyReader struct{ q *policysql.Queries }
+type policyReader struct{ q *db.Queries }
 
 func (r policyReader) Effective(ctx context.Context, t policy.Target) (policy.Persisted, error) {
-	row, err := r.q.PolicyEffective(ctx, policysql.PolicyEffectiveParams{PolicyKey: t.Key, SchoolID: t.SchoolID})
+	row, err := r.q.PolicyEffective(ctx, db.PolicyEffectiveParams{PolicyKey: t.Key, SchoolID: t.SchoolID})
 	if err != nil {
 		return policy.Persisted{}, missingPolicyRow(err)
 	}
@@ -89,7 +89,7 @@ type policyTx struct {
 }
 
 func (tx policyTx) Lock(ctx context.Context, actor, idem, key string) error {
-	if err := tx.q.PolicyLockRequest(ctx, policysql.PolicyLockRequestParams{Actor: actor, RequestKey: idem}); err != nil {
+	if err := tx.q.PolicyLockRequest(ctx, db.PolicyLockRequestParams{Actor: actor, RequestKey: idem}); err != nil {
 		return err
 	}
 	return tx.q.PolicyLockKey(ctx, key)
@@ -97,7 +97,7 @@ func (tx policyTx) Lock(ctx context.Context, actor, idem, key string) error {
 
 func (tx policyTx) Request(ctx context.Context, actor, key string) (string, policy.Current, error) {
 	var result policy.Current
-	row, err := tx.q.PolicyRequest(ctx, policysql.PolicyRequestParams{Actor: actor, RequestKey: key})
+	row, err := tx.q.PolicyRequest(ctx, db.PolicyRequestParams{Actor: actor, RequestKey: key})
 	if err != nil {
 		return "", result, missingPolicyRow(err)
 	}
@@ -106,7 +106,7 @@ func (tx policyTx) Request(ctx context.Context, actor, key string) (string, poli
 }
 
 func (tx policyTx) Revision(ctx context.Context, t policy.Target, revision int64) (policy.Revision, error) {
-	v, err := tx.q.PolicyRevision(ctx, policysql.PolicyRevisionParams{PolicyKey: t.Key, SchoolID: t.SchoolID, Revision: revision})
+	v, err := tx.q.PolicyRevision(ctx, db.PolicyRevisionParams{PolicyKey: t.Key, SchoolID: t.SchoolID, Revision: revision})
 	if err != nil {
 		return policy.Revision{}, missingPolicyRow(err)
 	}
@@ -116,11 +116,11 @@ func (tx policyTx) Revision(ctx context.Context, t policy.Target, revision int64
 
 func (tx policyTx) Save(ctx context.Context, t policy.Target, v policy.Revision, record policy.MutationRecord) error {
 	at := pgtype.Timestamptz{Time: v.UpdatedAt, Valid: true}
-	if err := tx.q.PolicySaveCurrent(ctx, policysql.PolicySaveCurrentParams{PolicyKey: t.Key, SchoolID: t.SchoolID, ValueJson: v.Value,
+	if err := tx.q.PolicySaveCurrent(ctx, db.PolicySaveCurrentParams{PolicyKey: t.Key, SchoolID: t.SchoolID, ValueJson: v.Value,
 		Revision: v.Revision, UpdatedBy: v.UpdatedBy, Reason: v.Reason, UpdatedAt: at}); err != nil {
 		return err
 	}
-	if err := tx.q.PolicyInsertRevision(ctx, policysql.PolicyInsertRevisionParams{PolicyKey: t.Key, SchoolID: t.SchoolID, Revision: v.Revision,
+	if err := tx.q.PolicyInsertRevision(ctx, db.PolicyInsertRevisionParams{PolicyKey: t.Key, SchoolID: t.SchoolID, Revision: v.Revision,
 		ValueJson: v.Value, PreviousValue: v.PreviousValue, UpdatedBy: v.UpdatedBy, Reason: v.Reason, UpdatedAt: at}); err != nil {
 		return err
 	}
@@ -128,7 +128,7 @@ func (tx policyTx) Save(ctx context.Context, t policy.Target, v policy.Revision,
 	if err != nil {
 		return err
 	}
-	if err := tx.q.PolicyInsertRequest(ctx, policysql.PolicyInsertRequestParams{Actor: record.Actor, RequestKey: record.IdempotencyKey,
+	if err := tx.q.PolicyInsertRequest(ctx, db.PolicyInsertRequestParams{Actor: record.Actor, RequestKey: record.IdempotencyKey,
 		Digest: record.Digest, Result: response, CreatedAt: at}); err != nil {
 		return err
 	}
@@ -144,7 +144,7 @@ func (tx policyTx) Save(ctx context.Context, t policy.Target, v policy.Revision,
 	if err != nil {
 		return err
 	}
-	if err := tx.q.PolicyInsertAudit(ctx, policysql.PolicyInsertAuditParams{Actor: record.Actor, Action: record.Action,
+	if err := tx.q.PolicyInsertAudit(ctx, db.PolicyInsertAuditParams{Actor: record.Actor, Action: record.Action,
 		Target: t.Key, Data: audit, CreatedAt: at, School: school, Module: record.Module, Reason: v.Reason}); err != nil {
 		return err
 	}

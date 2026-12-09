@@ -2,11 +2,13 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"sync"
 	"time"
 
 	e "github.com/StuHelper/stuhelper-platform/eligibility"
+	"github.com/StuHelper/stuhelper-platform/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"go.uber.org/fx"
 )
 
@@ -26,47 +28,59 @@ func (s RetentionStatus) TotalExpired() int64 {
 	return s.EligibilityRequests.ExpiredCount + s.AuditSnapshots.ExpiredCount + s.AdminRequests.ExpiredCount + s.Audit.ExpiredCount
 }
 
+func toTableRetention(count int64, oldest pgtype.Timestamptz) TableRetention {
+	out := TableRetention{ExpiredCount: count}
+	if oldest.Valid {
+		t := oldest.Time.UTC()
+		out.OldestExpiredAt = &t
+	}
+	return out
+}
+
 // RetentionStatus reports expired backlog counts and earliest expired timestamps
 // across all four platform retention tables in a single consistent snapshot.
 func (r *Repository) RetentionStatus(ctx context.Context, now time.Time) (RetentionStatus, error) {
 	var out RetentionStatus
-	if r == nil || r.DB == nil {
+	if r == nil || r.Pool == nil {
 		return out, e.ErrUnavailable
 	}
 	call, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	tx, err := r.DB.BeginTx(call, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	tx, err := r.Pool.BeginTx(call, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return out, unavailable(err)
 	}
-	defer tx.Rollback()
+	defer tx.Rollback(context.Background())
 
-	queryOne := func(sqlText string, cutoff time.Time, dst *TableRetention) error {
-		var oldest sql.NullTime
-		if err := tx.QueryRowContext(call, sqlText, cutoff).Scan(&dst.ExpiredCount, &oldest); err != nil {
-			return unavailable(err)
-		}
-		if oldest.Valid {
-			t := oldest.Time.UTC()
-			dst.OldestExpiredAt = &t
-		}
-		return nil
+	q := db.New(tx)
+	receiptCutoff := pgTimestamptz(now.UTC().Add(-24 * time.Hour))
+	auditCutoff := pgTimestamptz(now.UTC().AddDate(-1, 0, 0))
+
+	elig, err := q.ExpiredEligibilityRequests(call, receiptCutoff)
+	if err != nil {
+		return out, unavailable(err)
 	}
-	receiptCutoff := now.UTC().Add(-24 * time.Hour)
-	auditCutoff := now.UTC().AddDate(-1, 0, 0)
-	if err = queryOne(`SELECT count(*), min(created_at) FROM platform.eligibility_requests WHERE created_at <= $1`, receiptCutoff, &out.EligibilityRequests); err != nil {
-		return out, err
+	out.EligibilityRequests = toTableRetention(elig.ExpiredCount, elig.OldestExpiredAt)
+
+	snaps, err := q.ExpiredAuditSnapshots(call, receiptCutoff)
+	if err != nil {
+		return out, unavailable(err)
 	}
-	if err = queryOne(`SELECT count(*), min(created_at) FROM platform.audit_snapshots WHERE created_at <= $1`, receiptCutoff, &out.AuditSnapshots); err != nil {
-		return out, err
+	out.AuditSnapshots = toTableRetention(snaps.ExpiredCount, snaps.OldestExpiredAt)
+
+	adminReq, err := q.ExpiredAdminRequests(call, receiptCutoff)
+	if err != nil {
+		return out, unavailable(err)
 	}
-	if err = queryOne(`SELECT count(*), min(created_at) FROM platform.admin_requests WHERE created_at <= $1`, receiptCutoff, &out.AdminRequests); err != nil {
-		return out, err
+	out.AdminRequests = toTableRetention(adminReq.ExpiredCount, adminReq.OldestExpiredAt)
+
+	auditRows, err := q.ExpiredAudit(call, auditCutoff)
+	if err != nil {
+		return out, unavailable(err)
 	}
-	if err = queryOne(`SELECT count(*), min(created_at) FROM platform.audit WHERE created_at <= $1`, auditCutoff, &out.Audit); err != nil {
-		return out, err
-	}
-	if err = tx.Commit(); err != nil {
+	out.Audit = toTableRetention(auditRows.ExpiredCount, auditRows.OldestExpiredAt)
+
+	if err = tx.Commit(call); err != nil {
 		return out, unavailable(err)
 	}
 	return out, nil
@@ -111,7 +125,7 @@ func (c *RetentionCleaner) runOnce(ctx context.Context) {
 }
 
 func (c *RetentionCleaner) Start(_ context.Context) error {
-	if c.Repo == nil || c.Repo.DB == nil {
+	if c.Repo == nil || c.Repo.Pool == nil {
 		return e.ErrUnavailable
 	}
 	c.mu.Lock()

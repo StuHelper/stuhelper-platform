@@ -33,7 +33,7 @@ func TestAuditMissingReasonsClassificationAndCursorPersistence(t *testing.T) {
 		"verification": slow,
 		"billing":      broken,
 	}
-	if _, err := repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','obs','obj','{}',$1)`, now.Add(-3*time.Minute)); err != nil {
+	if _, err := repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','obs','obj','{}',$1)`, now.Add(-3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -60,7 +60,7 @@ func TestAuditMissingReasonsClassificationAndCursorPersistence(t *testing.T) {
 	}
 
 	// Trigger audit retention cleanup between page 1 and page 2 so platform snapshot expires.
-	if _, err = repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','expired','obj','{}',$1)`, now.AddDate(-2, 0, 0)); err != nil {
+	if _, err = repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','expired','obj','{}',$1)`, now.AddDate(-2, 0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = repo.Cleanup(ctx, now); err != nil {
@@ -97,7 +97,7 @@ func TestRetentionStatusBacklogAndFxCleanerLifecycle(t *testing.T) {
 		{`INSERT INTO platform.admin_requests VALUES ('a','exp1','d','{}',$1), ('a','exp2','d','{}',$2), ('a','live','d','{}',$3)`, []any{oldestAdmin, now.Add(-25 * time.Hour), liveAt}},
 		{`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES ('a','act','t','{}',$1), ('a','act','t','{}',$2)`, []any{oldestAudit, liveAt}},
 	} {
-		if _, err := owner.Exec(stmt.sql, stmt.args...); err != nil {
+		if _, err := owner.Exec(ctx, stmt.sql, stmt.args...); err != nil {
 			t.Fatal(err)
 		}
 	}

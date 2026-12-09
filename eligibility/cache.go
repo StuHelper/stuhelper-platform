@@ -3,27 +3,29 @@ package eligibility
 import (
 	"context"
 	"errors"
-
-	"github.com/StuHelper/stuhelper-platform/cache"
-	"github.com/StuHelper/stuhelper-platform/policy"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/StuHelper/stuhelper-platform/cache"
+	"github.com/StuHelper/stuhelper-platform/policy"
 )
 
-// CachedRules caches successful effective rules and invalidates after local writes.
+// CachedRules caches successful effective rules and per-school rule matrices
+// and invalidates both caches after local writes.
 type CachedRules struct {
 	Repo     Repository
 	Now      func() time.Time
 	Policies *policy.Store
 
-	mu         sync.Mutex
-	ttl        time.Duration
-	maxEntries int
-	rules      *cache.ReadThroughCache[[2]string, Rule]
+	mu          sync.Mutex
+	ttl         time.Duration
+	maxEntries  int
+	rules       *cache.ReadThroughCache[[2]string, Rule]
+	schoolRules *cache.ReadThroughCache[string, Configuration]
 }
 
-func (c *CachedRules) ruleCache(ctx context.Context) (*cache.ReadThroughCache[[2]string, Rule], error) {
+func (c *CachedRules) caches(ctx context.Context) (*cache.ReadThroughCache[[2]string, Rule], *cache.ReadThroughCache[string, Configuration], error) {
 	seconds, entries := policy.EligibilityCacheTTLSecondsDefault, policy.EligibilityCacheMaxEntriesDefault
 	if c.Policies != nil {
 		ttl := policy.Getter[int]{Store: c.Policies, Key: policy.EligibilityCacheTTLKey}
@@ -31,21 +33,22 @@ func (c *CachedRules) ruleCache(ctx context.Context) (*cache.ReadThroughCache[[2
 		var err error
 		seconds, err = ttl.Get(ctx, "")
 		if err != nil {
-			return nil, errors.Join(ErrUnavailable, err)
+			return nil, nil, errors.Join(ErrUnavailable, err)
 		}
 		entries, err = capacity.Get(ctx, "")
 		if err != nil {
-			return nil, errors.Join(ErrUnavailable, err)
+			return nil, nil, errors.Join(ErrUnavailable, err)
 		}
 	}
 	ttl := time.Duration(seconds) * time.Second
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.rules == nil || c.ttl != ttl || c.maxEntries != entries {
+	if c.rules == nil || c.schoolRules == nil || c.ttl != ttl || c.maxEntries != entries {
 		c.rules = cache.New[[2]string, Rule](entries, ttl, c.Now)
+		c.schoolRules = cache.New[string, Configuration](entries, ttl, c.Now)
 		c.ttl, c.maxEntries = ttl, entries
 	}
-	return c.rules, nil
+	return c.rules, c.schoolRules, nil
 }
 
 func copyRule(r Rule) Rule {
@@ -59,11 +62,26 @@ func copyRule(r Rule) Rule {
 	return r
 }
 
+func copyConfiguration(cfg Configuration) Configuration {
+	out := Configuration{
+		Version: cfg.Version,
+		School:  cfg.School,
+		Rules:   make(map[string]Rule, len(cfg.Rules)),
+	}
+	for k, v := range cfg.Rules {
+		out.Rules[k] = copyRule(v)
+	}
+	return out
+}
+
 func (c *CachedRules) Invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.rules != nil {
 		c.rules.InvalidateAll()
+	}
+	if c.schoolRules != nil {
+		c.schoolRules.InvalidateAll()
 	}
 }
 
@@ -74,7 +92,7 @@ func (c *CachedRules) Effective(ctx context.Context, action, school string) (Rul
 	if c.Repo == nil {
 		return Rule{}, ErrUnavailable
 	}
-	rules, err := c.ruleCache(ctx)
+	rules, _, err := c.caches(ctx)
 	if err != nil {
 		return Rule{}, err
 	}
@@ -96,7 +114,18 @@ func (c *CachedRules) SchoolRules(ctx context.Context, school string) (Configura
 		return Configuration{}, ErrUnavailable
 	}
 	if sr, ok := c.Repo.(SchoolRepository); ok {
-		return sr.SchoolRules(ctx, school)
+		_, schoolRules, err := c.caches(ctx)
+		if err != nil {
+			return Configuration{}, err
+		}
+		cfg, err := schoolRules.Get(ctx, school, func(ctx context.Context) (Configuration, error) {
+			v, err := sr.SchoolRules(ctx, school)
+			return copyConfiguration(v), err
+		})
+		if err != nil {
+			return Configuration{}, err
+		}
+		return copyConfiguration(cfg), nil
 	}
 	out := Configuration{School: school, Rules: map[string]Rule{}}
 	for _, action := range Actions() {

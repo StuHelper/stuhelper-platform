@@ -2,13 +2,8 @@ package postgres_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/StuHelper/stuhelper-platform/account"
-	ah "github.com/StuHelper/stuhelper-platform/admin/httpapi"
-	p "github.com/StuHelper/stuhelper-platform/postgres"
-	sdk "github.com/StuHelper/stuhelper-platform/sdk/admin"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/StuHelper/stuhelper-platform/account"
 	a "github.com/StuHelper/stuhelper-platform/admin"
+	ah "github.com/StuHelper/stuhelper-platform/admin/httpapi"
+	p "github.com/StuHelper/stuhelper-platform/postgres"
+	sdk "github.com/StuHelper/stuhelper-platform/sdk/admin"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // This adapter models a module's immutable snapshot membership and SQL filters.
@@ -268,17 +269,17 @@ func TestAuditPartialResultsStayMarkedAndRejectBadProvider(t *testing.T) {
 func TestPlatformAuditSnapshotExcludesDelayedCommitAndDetectsRetention(t *testing.T) {
 	s, repo := service(t)
 	now := time.Now().UTC()
-	tx, err := repo.DB.BeginTx(ctx, nil)
+	tx, err := repo.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback(ctx) }()
 	// Allocate a lower sequence ID without committing until after page one.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','snapshot','delayed','{}',$1)`, now.Add(-2*time.Minute)); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','snapshot','delayed','{}',$1)`, now.Add(-2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 3 {
-		if _, err = repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','snapshot',$1,'{}',$2)`, fmt.Sprint(i), now.Add(-time.Duration(i+1)*time.Minute)); err != nil {
+		if _, err = repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','snapshot',$1,'{}',$2)`, fmt.Sprint(i), now.Add(-time.Duration(i+1)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -287,7 +288,7 @@ func TestPlatformAuditSnapshotExcludesDelayedCommitAndDetectsRetention(t *testin
 	if err != nil || page.Partial || len(page.Items) != 1 {
 		t.Fatal(page, err)
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	f.Cursor = page.NextCursor
@@ -314,7 +315,7 @@ func TestPlatformAuditSnapshotExcludesDelayedCommitAndDetectsRetention(t *testin
 		t.Fatal(err)
 	}
 	f.Cursor = page.NextCursor
-	if _, err = repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','old','object','{}',$1)`, now.AddDate(-2, 0, 0)); err != nil {
+	if _, err = repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','old','object','{}',$1)`, now.AddDate(-2, 0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = repo.Cleanup(ctx, now); err != nil {
@@ -357,29 +358,29 @@ func TestAuditHTTPGeneratedClientPartialResponse(t *testing.T) {
 func TestPlatformAuditManyPendingTransactions(t *testing.T) {
 	s, repo := service(t)
 	now := time.Now().UTC()
-	var pending []*sql.Tx
+	var pending []pgx.Tx
 	defer func() {
 		for _, tx := range pending {
-			_ = tx.Rollback()
+			_ = tx.Rollback(ctx)
 		}
 	}()
 	for range 70 {
-		tx, err := repo.DB.BeginTx(ctx, nil)
+		tx, err := repo.Pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		pending = append(pending, tx)
-		if _, err = tx.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','many-pending','delayed','{}',$1)`, now.Add(-time.Minute)); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','many-pending','delayed','{}',$1)`, now.Add(-time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for i := range 3 {
-		if _, err := repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','many-pending',$1,'{}',$2)`, fmt.Sprint(i), now.Add(-time.Duration(i+2)*time.Minute)); err != nil {
+		if _, err := repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','many-pending',$1,'{}',$2)`, fmt.Sprint(i), now.Add(-time.Duration(i+2)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var raw string
-	if err := repo.DB.QueryRow(`SELECT pg_current_snapshot()::text`).Scan(&raw); err != nil {
+	if err := repo.Pool.QueryRow(ctx, `SELECT pg_current_snapshot()::text`).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
 	if len(raw) <= 256 {
@@ -391,7 +392,7 @@ func TestPlatformAuditManyPendingTransactions(t *testing.T) {
 		t.Fatalf("first page: %+v, %v (snapshot bytes=%d)", page, err, len(raw))
 	}
 	for _, tx := range pending {
-		if err := tx.Commit(); err != nil {
+		if err := tx.Commit(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -417,7 +418,7 @@ func TestPlatformAuditSnapshotExpiryEvictionAndTokenFormat(t *testing.T) {
 	for _, mode := range []string{"expired", "evicted", "old-format"} {
 		t.Run(mode, func(t *testing.T) {
 			repo, owner := setup(t)
-			if _, err := repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) SELECT 'synthetic','expiry',n::text,'{}',now()-interval '1 minute' FROM generate_series(1,3) n`); err != nil {
+			if _, err := repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) SELECT 'synthetic','expiry',n::text,'{}',now()-interval '1 minute' FROM generate_series(1,3) n`); err != nil {
 				t.Fatal(err)
 			}
 			q := a.AuditRequest{Scopes: []a.Scope{a.Global}, Until: time.Now().UTC(), Limit: 1}
@@ -429,11 +430,11 @@ func TestPlatformAuditSnapshotExpiryEvictionAndTokenFormat(t *testing.T) {
 			q.Snapshot = batch.Snapshot
 			switch mode {
 			case "expired":
-				if _, err = repo.DB.Exec(`UPDATE platform.audit_snapshots SET created_at=now()-interval '25 hours'`); err != nil {
+				if _, err = repo.Pool.Exec(ctx, `UPDATE platform.audit_snapshots SET created_at=now()-interval '25 hours'`); err != nil {
 					t.Fatal(err)
 				}
 			case "evicted":
-				if _, err = owner.Exec(`SELECT setval('platform.audit_snapshot_slot',4097,false)`); err != nil {
+				if _, err = owner.Exec(ctx, `SELECT setval('platform.audit_snapshot_slot',4097,false)`); err != nil {
 					t.Fatal(err)
 				}
 				fresh := q
@@ -442,7 +443,7 @@ func TestPlatformAuditSnapshotExpiryEvictionAndTokenFormat(t *testing.T) {
 					t.Fatal(err)
 				}
 				var count int
-				if err = repo.DB.QueryRow(`SELECT count(*) FROM platform.audit_snapshots`).Scan(&count); err != nil || count != 1 {
+				if err = repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.audit_snapshots`).Scan(&count); err != nil || count != 1 {
 					t.Fatal(count, err)
 				}
 			case "old-format":
@@ -466,29 +467,41 @@ func TestPlatformAuditSingleConnectionPoolDoesNotDeadlock(t *testing.T) {
 	s, repo := service(t)
 	now := time.Now().UTC()
 	for i := range 3 {
-		if _, err := repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','pool',$1,'{}',$2)`, fmt.Sprint(i), now.Add(-time.Duration(i+1)*time.Minute)); err != nil {
+		if _, err := repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('synthetic','pool',$1,'{}',$2)`, fmt.Sprint(i), now.Add(-time.Duration(i+1)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	repo.DB.SetMaxOpenConns(1)
-	repo.DB.SetMaxIdleConns(1)
-	page, err := s.Operations(ctx, boss, a.Filter{Scope: a.Global, Action: "pool", Limit: 1})
-	if err != nil || page.Partial || len(page.Items) != 1 || page.NextCursor == "" {
-		t.Fatalf("MaxOpenConns=1 deadlocked or failed: page=%+v err=%v", page, err)
+	cfg1 := repo.Pool.Config().Copy()
+	cfg1.MaxConns = 1
+	pool1, err := pgxpool.NewWithConfig(ctx, cfg1)
+	if err != nil {
+		t.Fatal(err)
 	}
-	page2, err := s.Operations(ctx, boss, a.Filter{Scope: a.Global, Action: "pool", Limit: 1, Cursor: page.NextCursor})
+	defer pool1.Close()
+	s1 := a.Service{Repo: &p.Repository{Pool: pool1}, Identity: s.Identity}
+	page, err := s1.Operations(ctx, boss, a.Filter{Scope: a.Global, Action: "pool", Limit: 1})
+	if err != nil || page.Partial || len(page.Items) != 1 || page.NextCursor == "" {
+		t.Fatalf("MaxConns=1 deadlocked or failed: page=%+v err=%v", page, err)
+	}
+	page2, err := s1.Operations(ctx, boss, a.Filter{Scope: a.Global, Action: "pool", Limit: 1, Cursor: page.NextCursor})
 	if err != nil || page2.Partial || len(page2.Items) != 1 {
 		t.Fatalf("second page failed: page=%+v err=%v", page2, err)
 	}
 
-	repo.DB.SetMaxOpenConns(2)
-	repo.DB.SetMaxIdleConns(2)
+	cfg2 := repo.Pool.Config().Copy()
+	cfg2.MaxConns = 2
+	pool2, err := pgxpool.NewWithConfig(ctx, cfg2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool2.Close()
+	s2 := a.Service{Repo: &p.Repository{Pool: pool2}, Identity: s.Identity}
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			p, e := s.Operations(ctx, boss, a.Filter{Scope: a.Global, Action: "pool", Limit: 2})
+			p, e := s2.Operations(ctx, boss, a.Filter{Scope: a.Global, Action: "pool", Limit: 2})
 			if e != nil || p.Partial || len(p.Items) != 2 {
-				t.Errorf("concurrent Operations failed under MaxOpenConns=2: %+v %v", p, e)
+				t.Errorf("concurrent Operations failed under MaxConns=2: %+v %v", p, e)
 			}
 		})
 	}
@@ -510,7 +523,7 @@ func TestPlatformOperationsFutureFromAndDisjointModuleSources(t *testing.T) {
 	s, repo := service(t)
 	now := time.Now().UTC()
 	s.Now = func() time.Time { return now }
-	if _, err := repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES('synthetic','grant','obj','{}',$1,'a','resources')`, now.Add(-time.Minute)); err != nil {
+	if _, err := repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES('synthetic','grant','obj','{}',$1,'a','resources')`, now.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	v := &strictRangeProvider{auditProvider: auditProvider{rows: []a.Record{auditRow("verification", "v1", "a", now.Add(-time.Minute))}}}
@@ -542,11 +555,11 @@ func TestPlatformOperationsFutureFromAndDisjointModuleSources(t *testing.T) {
 
 func TestPlatformAuditCursorVariantsAndIndexOrder(t *testing.T) {
 	_, repo := service(t)
-	owner := repo.DB
+	owner := repo.Pool
 	t1 := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	t2 := t1.Add(-time.Second)
 	for _, ts := range []time.Time{t1, t1, t2} {
-		if _, err := owner.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES('actor-1','act-1','tgt-1','{}',$1,'buaa','platform')`, ts); err != nil {
+		if _, err := owner.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES('actor-1','act-1','tgt-1','{}',$1,'buaa','platform')`, ts); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -600,7 +613,7 @@ func TestPlatformAuditCursorVariantsAndIndexOrder(t *testing.T) {
 
 	// Verify composite merge indexes exist in schema.
 	var indexCount int
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM pg_indexes WHERE schemaname='platform' AND indexname IN ('platform_audit_merge','platform_audit_scope_merge','platform_audit_actor_merge','platform_audit_target_merge','platform_audit_action_merge')`).Scan(&indexCount); err != nil || indexCount != 5 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_indexes WHERE schemaname='platform' AND indexname IN ('platform_audit_merge','platform_audit_scope_merge','platform_audit_actor_merge','platform_audit_target_merge','platform_audit_action_merge')`).Scan(&indexCount); err != nil || indexCount != 5 {
 		t.Fatalf("expected 5 aligned merge indexes on platform.audit, got %d (%v)", indexCount, err)
 	}
 }
@@ -609,7 +622,7 @@ func TestPlatformAuditSnapshotActorBucketIsolation(t *testing.T) {
 	s, repo := service(t)
 	now := time.Now().UTC()
 	for i := range 3 {
-		if _, err := repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES('synthetic','iso',$1,'{}',$2,'school-a','resources')`, fmt.Sprint(i), now.Add(-time.Duration(i+1)*time.Minute)); err != nil {
+		if _, err := repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES('synthetic','iso',$1,'{}',$2,'school-a','resources')`, fmt.Sprint(i), now.Add(-time.Duration(i+1)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -638,10 +651,10 @@ func TestPlatformAuditSnapshotActorBucketIsolation(t *testing.T) {
 
 func TestPlatformAuditCursorSurvivesAnotherRepository(t *testing.T) {
 	firstService, repo := service(t)
-	secondService := a.Service{Repo: &p.Repository{DB: repo.DB}, Identity: firstService.Identity}
+	secondService := a.Service{Repo: &p.Repository{Pool: repo.Pool}, Identity: firstService.Identity}
 	now := time.Now().UTC()
 	for i := range 3 {
-		if _, err := repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES('synthetic','multi',$1,'{}',$2,'school-a','resources')`, fmt.Sprint(i), now.Add(-time.Duration(i+1)*time.Minute)); err != nil {
+		if _, err := repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES('synthetic','multi',$1,'{}',$2,'school-a','resources')`, fmt.Sprint(i), now.Add(-time.Duration(i+1)*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,12 +1,12 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: schema.sql
-    queries: policies.sql
+    schema: migrations
+    queries: queries
     gen:
       go:
-        package: policysql
-        out: internal/policysql
+        package: db
+        out: internal/db
         sql_package: pgx/v5
         omit_unused_structs: true
         emit_empty_slices: true

@@ -24,6 +24,11 @@ scenario_tests:
     - outbox/outbox_test.go#TestRelayRunWakesAndRecoversListener
   MP-08:
     - outbox/outbox_test.go#TestConcurrentRelayOrderRetryAndDeadLetter
+  OUTBOX-LEASE-01:
+    - outbox/outbox_test.go#TestOutboxLeaseShortTxAndCrashTakeover
+  MIGRATE-GOOSE-01:
+    - postgres/migration_test.go#TestMigrateGooseUpgradesLegacyV0140DatabaseLosslessly
+    - migrate/migrate_test.go#TestMigrateUpIdempotentConcurrentAndChecksumTamper
   MP-06:
     - outbox/outbox_test.go#TestSchemaIdentifierValidation
     - outbox/outbox_test.go#TestRestrictedRuntimeCannotReadAnotherQueue
@@ -37,6 +42,7 @@ scenario_tests:
   PLAT-CONFIG-01:
     - cache/cache_test.go#TestReadThroughCoalescesAndInvalidatesInFlight
     - transport/conditional_test.go#TestConditionalJSONChecksLivePermissionBeforeETag
+    - transport/conditional_test.go#TestRespondConditionalRevisionAndBytesZeroDoubleMarshal
     - transport/conditional_test.go#TestWriteProblemSetsRFC9457Headers
     - transport/conditional_test.go#TestCapabilitiesHandlerUsesPublicStrongETag
     - ratelimit/limiter_test.go#TestLimiterBurstRefillSaturationEvictionAndMonotonicClock

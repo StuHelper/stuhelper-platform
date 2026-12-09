@@ -18,6 +18,78 @@ type ConditionalOptions struct {
 	ComputeBody  func() (any, error)
 }
 
+// EncodedPayload pairs a revision token with UTF-8 JSON bytes already encoded once
+// during an L3 ReadThroughCache miss, allowing RespondConditionalBytes to serve 304
+// or 200 responses with zero additional JSON serialization.
+type EncodedPayload struct {
+	ETagRevision string
+	RawJSON      []byte
+}
+
+// EncodeJSONPayload encodes body once into an EncodedPayload for L3 cache storage.
+func EncodeJSONPayload(etagRevision string, body any) (EncodedPayload, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return EncodedPayload{}, err
+	}
+	return EncodedPayload{ETagRevision: etagRevision, RawJSON: raw}, nil
+}
+
+func writeConditionalHeaders(w http.ResponseWriter, scopeVary, etagRevision string, public bool) string {
+	encode := base64.RawURLEncoding.EncodeToString
+	scope := sha256.Sum256([]byte(scopeVary))
+	tag := `"v1:` + encode(scope[:]) + ":" + encode([]byte(etagRevision)) + `"`
+	cacheControl := "public, no-cache"
+	if !public {
+		cacheControl = "private, no-cache"
+		addVary(w.Header(), "Cookie", "Authorization", "Accept-Language", "X-Review-Text-Encoding")
+	}
+	w.Header().Set("Cache-Control", cacheControl)
+	w.Header().Set("ETag", tag)
+	return tag
+}
+
+func matchedConditionalRequest(r *http.Request, tag string) bool {
+	// Match If-None-Match per RFC 9110 §13.1.2 (weak comparison and wildcard '*').
+	for _, line := range r.Header.Values("If-None-Match") {
+		if matchesIfNoneMatch(line, tag) {
+			return true
+		}
+	}
+	return false
+}
+
+// RespondConditionalRevision checks If-None-Match against a lightweight business
+// revision after live auth/authorization/guard checks. On 304 hit, loadBody is
+// never called; on miss, loadBody is invoked once and marshaled once.
+func RespondConditionalRevision(w http.ResponseWriter, r *http.Request, scopeVary, etagRevision string, public bool, loadBody func() (any, error)) {
+	RespondConditionalJSON(w, r, ConditionalOptions{
+		ScopeVary:    scopeVary,
+		ETagRevision: etagRevision,
+		Public:       public,
+		ComputeBody:  loadBody,
+	})
+}
+
+// RespondConditionalBytes serves a pre-encoded L3 cached payload after live
+// auth/authorization/guard checks with zero JSON serialization on both 304 and 200.
+func RespondConditionalBytes(w http.ResponseWriter, r *http.Request, scopeVary string, public bool, payload EncodedPayload) {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || scopeVary == "" || payload.ETagRevision == "" || len(payload.RawJSON) == 0 {
+		WriteProblem(w, r, ProblemDetails{Status: 500, Code: "internal_error"})
+		return
+	}
+	tag := writeConditionalHeaders(w, scopeVary, payload.ETagRevision, public)
+	if matchedConditionalRequest(r, tag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(payload.RawJSON)
+	}
+}
+
 // RespondConditionalJSON serves an authorized GET or HEAD representation.
 // Authenticate, authorize, check current visibility and apply quotas before calling.
 func RespondConditionalJSON(w http.ResponseWriter, r *http.Request, o ConditionalOptions) {
@@ -25,22 +97,10 @@ func RespondConditionalJSON(w http.ResponseWriter, r *http.Request, o Conditiona
 		WriteProblem(w, r, ProblemDetails{Status: 500, Code: "internal_error"})
 		return
 	}
-	encode := base64.RawURLEncoding.EncodeToString
-	scope := sha256.Sum256([]byte(o.ScopeVary))
-	tag := `"v1:` + encode(scope[:]) + ":" + encode([]byte(o.ETagRevision)) + `"`
-	cacheControl := "public, no-cache"
-	if !o.Public {
-		cacheControl = "private, no-cache"
-		addVary(w.Header(), "Cookie", "Authorization", "Accept-Language", "X-Review-Text-Encoding")
-	}
-	w.Header().Set("Cache-Control", cacheControl)
-	w.Header().Set("ETag", tag)
-	// Match If-None-Match per RFC 9110 §13.1.2 (weak comparison and wildcard '*').
-	for _, line := range r.Header.Values("If-None-Match") {
-		if matchesIfNoneMatch(line, tag) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
+	tag := writeConditionalHeaders(w, o.ScopeVary, o.ETagRevision, o.Public)
+	if matchedConditionalRequest(r, tag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
 	}
 	body, err := o.ComputeBody()
 	var encoded []byte

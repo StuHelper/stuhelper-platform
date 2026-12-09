@@ -2,56 +2,92 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
 	a "github.com/StuHelper/stuhelper-platform/admin"
+	"github.com/StuHelper/stuhelper-platform/outbox"
+	"github.com/StuHelper/stuhelper-platform/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
 )
 
+const OpsAlertPolicyChangedTopic = "platform.ops_alert_policy.changed"
+
 func (s *adminStore) OpsAlertPolicy(ctx context.Context) (a.OpsAlertPolicy, error) {
-	var out a.OpsAlertPolicy
-	var seconds int
-	err := s.tx.QueryRowContext(ctx, `SELECT p.revision,p.cooldown_seconds FROM platform.ops_alert_policy_revisions p
-		JOIN platform.ops_alert_policy_outbox e USING(revision) ORDER BY p.revision DESC LIMIT 1`).Scan(&out.Revision, &seconds)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, nil
+	row, err := s.q.LatestOpsAlertPolicy(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a.OpsAlertPolicy{}, nil
 	}
 	if err != nil {
 		return a.OpsAlertPolicy{}, adminError(err)
 	}
-	out.CooldownSeconds = &seconds
-	return out, nil
+	seconds := int(row.CooldownSeconds)
+	return a.OpsAlertPolicy{
+		Revision:        row.Revision,
+		CooldownSeconds: &seconds,
+	}, nil
 }
 
-func (s *adminStore) SaveOpsAlertPolicy(ctx context.Context, p a.OpsAlertPolicy, at time.Time) error {
-	if _, err := s.tx.ExecContext(ctx, `INSERT INTO platform.ops_alert_policy_revisions(revision,cooldown_seconds) VALUES($1,$2)`,
-		p.Revision, *p.CooldownSeconds); err != nil {
+func (s *adminStore) SaveOpsAlertPolicy(ctx context.Context, p a.OpsAlertPolicy, _ time.Time) error {
+	if err := s.q.InsertOpsAlertPolicyRevision(ctx, db.InsertOpsAlertPolicyRevisionParams{
+		Revision:        p.Revision,
+		CooldownSeconds: int32(*p.CooldownSeconds),
+	}); err != nil {
 		return adminError(err)
 	}
-	_, err := s.tx.ExecContext(ctx, `INSERT INTO platform.ops_alert_policy_outbox(revision,created_at) VALUES($1,$2)`, p.Revision, at)
+	payload, err := json.Marshal(struct {
+		Revision        int64 `json:"revision"`
+		CooldownSeconds int   `json:"cooldown_seconds"`
+	}{
+		Revision:        p.Revision,
+		CooldownSeconds: *p.CooldownSeconds,
+	})
+	if err != nil {
+		return adminError(err)
+	}
+	_, err = platformOutbox.Enqueue(ctx, s.tx, outbox.Event{
+		Topic:       OpsAlertPolicyChangedTopic,
+		AggregateID: "ops_alert_policy",
+		Revision:    p.Revision,
+		Payload:     payload,
+	})
 	return adminError(err)
 }
 
 func (s *adminStore) OpsAlertReceipt(ctx context.Context, executor string) (a.OpsAlertPolicyReceipt, error) {
 	out := a.OpsAlertPolicyReceipt{Executor: executor}
-	err := s.tx.QueryRowContext(ctx, `SELECT applied_revision,reported_at FROM platform.ops_alert_policy_receipts WHERE executor=$1`,
-		executor).Scan(&out.AppliedRevision, &out.ReportedAt)
-	if errors.Is(err, sql.ErrNoRows) {
+	row, err := s.q.OpsAlertReceipt(ctx, executor)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}
-	return out, adminError(err)
+	if err != nil {
+		return out, adminError(err)
+	}
+	out.AppliedRevision = row.AppliedRevision
+	if row.ReportedAt.Valid {
+		t := row.ReportedAt.Time.UTC()
+		out.ReportedAt = &t
+	}
+	return out, nil
 }
 
 func (s *adminStore) SaveOpsAlertReceipt(ctx context.Context, executor string, revision int64, at time.Time) (a.OpsAlertPolicyReceipt, error) {
 	out := a.OpsAlertPolicyReceipt{Executor: executor, AppliedRevision: revision}
-	err := s.tx.QueryRowContext(ctx, `INSERT INTO platform.ops_alert_policy_receipts(executor,applied_revision,reported_at)
-		VALUES($1,$2,$3) ON CONFLICT(executor) DO UPDATE
-		SET applied_revision=EXCLUDED.applied_revision,reported_at=GREATEST(platform.ops_alert_policy_receipts.reported_at,EXCLUDED.reported_at)
-		WHERE platform.ops_alert_policy_receipts.applied_revision<=EXCLUDED.applied_revision
-		RETURNING reported_at`, executor, revision, at).Scan(&out.ReportedAt)
-	if errors.Is(err, sql.ErrNoRows) {
+	reportedAt, err := s.q.SaveOpsAlertReceipt(ctx, db.SaveOpsAlertReceiptParams{
+		Executor:        executor,
+		AppliedRevision: revision,
+		ReportedAt:      pgTimestamptz(at),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return a.OpsAlertPolicyReceipt{}, a.ErrConflict
 	}
-	return out, adminError(err)
+	if err != nil {
+		return out, adminError(err)
+	}
+	if reportedAt.Valid {
+		t := reportedAt.Time.UTC()
+		out.ReportedAt = &t
+	}
+	return out, nil
 }

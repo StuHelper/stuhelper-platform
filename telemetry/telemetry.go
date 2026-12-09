@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5/multitracer"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -141,4 +143,37 @@ func (t *Telemetry) ObservePool(pool otelpgx.PoolStats, poolName string) error {
 		return err
 	}
 	return nil
+}
+
+// NewPool creates a PostgreSQL pgxpool.Pool instrumented with otelpgx tracing
+// (SQL statements and connection details omitted) and pool metrics under poolName.
+func (t *Telemetry) NewPool(ctx context.Context, dsn, poolName string, configure ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	for _, fn := range configure {
+		if fn != nil {
+			fn(cfg)
+		}
+	}
+	if t != nil {
+		otelTracer := t.PGXTracer()
+		if cfg.ConnConfig.Tracer != nil {
+			cfg.ConnConfig.Tracer = multitracer.New(otelTracer, cfg.ConnConfig.Tracer)
+		} else {
+			cfg.ConnConfig.Tracer = otelTracer
+		}
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if t != nil {
+		if err := t.ObservePool(pool, poolName); err != nil {
+			pool.Close()
+			return nil, err
+		}
+	}
+	return pool, nil
 }

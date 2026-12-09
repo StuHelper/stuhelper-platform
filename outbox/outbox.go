@@ -1,8 +1,11 @@
-// Package outbox implements a module-local PostgreSQL 18 transactional queue.
+// Package outbox implements a module-local PostgreSQL 18 transactional queue
+// using a two-phase short-transaction lease model.
 package outbox
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +43,12 @@ type Queue struct {
 	schema, qualified string
 	events, receipts  string
 	inboxHeads        string
+
+	// LeaseDuration controls how long a claimed event remains leased before another
+	// worker may reclaim it after a crash. Zero defaults to 15 seconds.
+	LeaseDuration time.Duration
+	// WorkerID identifies this worker in lease_owner. Empty generates a random ID per Queue.
+	WorkerID string
 }
 
 func New(schema string) (*Queue, error) {
@@ -47,7 +56,34 @@ func New(schema string) (*Queue, error) {
 		return nil, ErrInvalid
 	}
 	quoted := pgx.Identifier{schema}.Sanitize()
-	return &Queue{schema: schema, qualified: quoted, events: quoted + ".outbox_events", receipts: quoted + ".inbox_receipts", inboxHeads: quoted + ".inbox_revisions"}, nil
+	return &Queue{
+		schema:     schema,
+		qualified:  quoted,
+		events:     quoted + ".outbox_events",
+		receipts:   quoted + ".inbox_receipts",
+		inboxHeads: quoted + ".inbox_revisions",
+		WorkerID:   randomWorkerID(),
+	}, nil
+}
+
+func randomWorkerID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (q *Queue) workerID() string {
+	if q.WorkerID != "" {
+		return q.WorkerID
+	}
+	return randomWorkerID()
+}
+
+func (q *Queue) leaseDuration() time.Duration {
+	if q.LeaseDuration > 0 {
+		return q.LeaseDuration
+	}
+	return defaultLeaseDuration
 }
 
 // SchemaSQL supplies DDL for use by the owning module's migration identity.
@@ -61,14 +97,17 @@ CREATE TABLE IF NOT EXISTS %[2]s (
  aggregate_id text NOT NULL,
  revision bigint NOT NULL CHECK (revision > 0),
  payload jsonb NOT NULL,
- status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','dead_letter')),
+ status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivering','delivered','dead_letter')),
  attempts integer NOT NULL DEFAULT 0,
  first_failed_at timestamptz,
  next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ lease_owner text,
+ lease_until timestamptz,
+ sent_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE INDEX IF NOT EXISTS outbox_ready ON %[2]s (next_attempt_at,seq) WHERE status='pending';
-CREATE INDEX IF NOT EXISTS outbox_aggregate_order ON %[2]s (aggregate_id,seq) WHERE status IN ('pending','dead_letter');
+CREATE INDEX IF NOT EXISTS outbox_ready ON %[2]s (next_attempt_at,seq) WHERE status IN ('pending','delivering');
+CREATE INDEX IF NOT EXISTS outbox_aggregate_order ON %[2]s (aggregate_id,seq) WHERE status IN ('pending','delivering','dead_letter');
 CREATE TABLE IF NOT EXISTS %[3]s (
  event_id uuid PRIMARY KEY,
  aggregate_key text NOT NULL,

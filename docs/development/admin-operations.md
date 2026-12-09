@@ -1,7 +1,7 @@
 ---
 type: development
 status: InReview
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 
 # 管理角色与操作记录
@@ -76,7 +76,7 @@ Backend 应将应参与但暂不可用的模块显式注册为缺失提供方。
 
 ## 持久化与清理
 
-迁移身份通过 `postgres.Migrate` 按 `platform.schema_migrations` 增量执行 DDL。运行身份仅访问本模块数据。配置、角色、授权和安装事实随部署数据长期保存。审计保留 12 个月，授权与资格幂等回执以及操作记录快照保留 24 小时。
+迁移身份通过 `postgres.Migrate`（基于 `migrate.Up` 与 `goose`）按 `platform.goose_db_version` 和 `platform.schema_migration_checksums` 增量执行并校验 DDL。运行身份仅访问本模块数据。配置、角色、授权和安装事实随部署数据长期保存。审计保留 12 个月，授权与资格幂等回执以及操作记录快照保留 24 小时。
 
 平台使用 PostgreSQL 事务 ID 和可见性快照排除延迟提交。快照保存在 `audit_snapshots`，共有 4,096 个槽位，按操作者划分 64 个桶。每项可见性文本最多 1 MiB，桶满时替换最早的快照。
 

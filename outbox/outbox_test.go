@@ -296,3 +296,208 @@ func TestRelayRunWakesAndRecoversListener(t *testing.T) {
 	}
 	expect(enqueue(t, q, owner, "c", 1))
 }
+
+// OUTBOX-LEASE-01: verifies zero DB connection/tx held during slow deliver,
+// lease expiry takeover after worker crash, stale worker ack rejection, and inbox idempotency.
+func TestOutboxLeaseShortTxAndCrashTakeover(t *testing.T) {
+	q1, pool := isolatedQueue(t)
+	q1.LeaseDuration = 200 * time.Millisecond
+	q1.WorkerID = "worker-crash"
+
+	q2 := &Queue{
+		schema:        q1.schema,
+		qualified:     q1.qualified,
+		events:        q1.events,
+		receipts:      q1.receipts,
+		inboxHeads:    q1.inboxHeads,
+		LeaseDuration: 200 * time.Millisecond,
+		WorkerID:      "worker-takeover",
+	}
+
+	id := enqueue(t, q1, pool, "agg-lease", 1)
+
+	inDeliver := make(chan struct{})
+	releaseStale := make(chan struct{})
+	staleDone := make(chan error, 1)
+	go func() {
+		_, err := q1.RelayBatch(t.Context(), pool, 1, func(_ context.Context, event Event) error {
+			if event.ID != id {
+				return fmt.Errorf("unexpected id %s", event.ID)
+			}
+			// While deliver runs, Phase 1 has committed so zero pool connections are acquired.
+			if acquired := pool.Stat().AcquiredConns(); acquired != 0 {
+				return fmt.Errorf("db connection held during deliver: acquired=%d", acquired)
+			}
+			close(inDeliver)
+			<-releaseStale
+			// Simulate stale worker returning an error AFTER worker-takeover has already delivered.
+			return errors.New("stale worker late failure")
+		})
+		staleDone <- err
+	}()
+
+	select {
+	case <-inDeliver:
+	case <-time.After(3 * time.Second):
+		t.Fatal("worker-crash did not enter deliver")
+	}
+
+	// Immediately before lease expiry, worker-takeover must NOT claim the leased row.
+	if n, err := q2.RelayBatch(t.Context(), pool, 10, func(context.Context, Event) error {
+		return errors.New("should not deliver before lease expiry")
+	}); err != nil || n != 0 {
+		t.Fatalf("claimed before lease expiry: n=%d err=%v", n, err)
+	}
+
+	// Wait for lease to expire, then worker-takeover reclaims and delivers cleanly with inbox idempotency.
+	time.Sleep(260 * time.Millisecond)
+	var deliveredByTakeover int
+	if n, err := q2.RelayBatch(t.Context(), pool, 10, func(ctx context.Context, event Event) error {
+		deliveredByTakeover++
+		return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			dup, err := q2.RecordInbox(ctx, tx, event.ID, event.AggregateID, event.Revision)
+			if err != nil || dup {
+				return fmt.Errorf("first inbox record failed: dup=%t err=%v", dup, err)
+			}
+			// Replaying same event ID in consumer must report duplicate=true.
+			dup2, err := q2.RecordInbox(ctx, tx, event.ID, event.AggregateID, event.Revision)
+			if err != nil || !dup2 {
+				return fmt.Errorf("duplicate inbox check failed: dup=%t err=%v", dup2, err)
+			}
+			return nil
+		})
+	}); err != nil || n != 1 || deliveredByTakeover != 1 {
+		t.Fatalf("takeover failed: n=%d delivered=%d err=%v", n, deliveredByTakeover, err)
+	}
+
+	// Now let stale worker finish and attempt Ack(failure); WHERE lease_owner=$2 must reject it.
+	close(releaseStale)
+	if err := <-staleDone; err != nil {
+		t.Fatalf("stale worker error: %v", err)
+	}
+
+	var status string
+	var sentAt *time.Time
+	if err := pool.QueryRow(t.Context(), "SELECT status, sent_at FROM "+q1.events+" WHERE id=$1", id).Scan(&status, &sentAt); err != nil {
+		t.Fatal(err)
+	}
+	if status != "delivered" || sentAt == nil {
+		t.Fatalf("expected delivered with sent_at after stale ack, got status=%q sent_at=%v", status, sentAt)
+	}
+}
+
+func TestOutboxMultiEventMultiWorkerNoDuplicateUnderHealthyRun(t *testing.T) {
+	q1, pool := isolatedQueue(t)
+	q1.LeaseDuration = 200 * time.Millisecond
+	q1.WorkerID = "worker-a"
+
+	q2 := &Queue{
+		schema:        q1.schema,
+		qualified:     q1.qualified,
+		events:        q1.events,
+		receipts:      q1.receipts,
+		inboxHeads:    q1.inboxHeads,
+		LeaseDuration: 200 * time.Millisecond,
+		WorkerID:      "worker-b",
+	}
+
+	const total = 4
+	ids := make([]string, 0, total)
+	for i := range total {
+		ids = append(ids, enqueue(t, q1, pool, fmt.Sprintf("agg-%d", i), 1))
+	}
+
+	var mu sync.Mutex
+	counts := map[string]int{}
+	deliver := func(ctx context.Context, ev Event) error {
+		// Each delivery takes 85ms (< 200ms lease, but 4*85ms = 340ms > 200ms if batch-claimed upfront).
+		select {
+		case <-time.After(85 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		mu.Lock()
+		counts[ev.ID]++
+		mu.Unlock()
+		return nil
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, w := range []*Queue{q1, q2} {
+		wg.Add(1)
+		go func(idx int, worker *Queue) {
+			defer wg.Done()
+			_, errs[idx] = worker.RelayBatch(t.Context(), pool, 10, deliver)
+		}(i, w)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("worker %d failed: %v", i, err)
+		}
+	}
+
+	for _, id := range ids {
+		if counts[id] != 1 {
+			t.Fatalf("event %s delivered %d times (want exactly 1): counts=%v", id, counts[id], counts)
+		}
+	}
+}
+
+func TestOutboxSkipsDeliverWhenClaimExhaustsLease(t *testing.T) {
+	q, pool := isolatedQueue(t)
+	q.LeaseDuration = 150 * time.Millisecond
+	q.WorkerID = "worker-slow-claim"
+
+	// Simulate a slow claim UPDATE (> 150ms lease) using a temporary BEFORE UPDATE trigger.
+	if _, err := pool.Exec(t.Context(), `
+CREATE OR REPLACE FUNCTION `+q.schema+`.slow_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.status = 'delivering' AND NEW.lease_owner LIKE 'worker-slow-claim:%' THEN
+  PERFORM pg_sleep(0.22);
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER slow_claim_trig BEFORE UPDATE ON `+q.events+` FOR EACH ROW EXECUTE FUNCTION `+q.schema+`.slow_claim();`); err != nil {
+		t.Fatal(err)
+	}
+	id := enqueue(t, q, pool, "agg-slow-claim-1", 1)
+	enqueue(t, q, pool, "agg-slow-claim-2", 1)
+	enqueue(t, q, pool, "agg-slow-claim-3", 1)
+
+	var staleCalls int
+	n, err := q.RelayBatch(t.Context(), pool, 1, func(context.Context, Event) error {
+		staleCalls++
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("slow claim RelayBatch failed: %v", err)
+	}
+	if staleCalls != 0 || n != 0 {
+		t.Fatalf("worker delivered after claim exhausted lease: n=%d calls=%d", n, staleCalls)
+	}
+	var deliveringCount int
+	if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM "+q.events+" WHERE status='delivering'").Scan(&deliveringCount); err != nil || deliveringCount != 1 {
+		t.Fatalf("RelayBatch(limit=1) over-claimed %d rows (want 1): err=%v", deliveringCount, err)
+	}
+
+	// A healthy worker reclaims the expired lease and delivers all 3 events cleanly once each.
+	q2 := &Queue{
+		schema:        q.schema,
+		qualified:     q.qualified,
+		events:        q.events,
+		receipts:      q.receipts,
+		inboxHeads:    q.inboxHeads,
+		LeaseDuration: time.Second,
+		WorkerID:      "worker-healthy",
+	}
+	seen := map[string]int{}
+	n2, err := q2.RelayBatch(t.Context(), pool, 10, func(_ context.Context, ev Event) error {
+		seen[ev.ID]++
+		return nil
+	})
+	if err != nil || n2 != 3 || seen[id] != 1 || len(seen) != 3 {
+		t.Fatalf("healthy takeover failed: n=%d seen=%v err=%v", n2, seen, err)
+	}
+}
