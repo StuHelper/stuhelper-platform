@@ -95,3 +95,44 @@ func TestCapabilitiesHandlerUsesPublicStrongETag(t *testing.T) {
 		t.Fatal(second.Code, second.Header(), second.Body)
 	}
 }
+
+func TestRespondConditionalRevisionAndBytesZeroDoubleMarshal(t *testing.T) {
+	var loads int
+	req := httptest.NewRequest("GET", "/api/v1/demo", nil)
+	first := httptest.NewRecorder()
+	RespondConditionalRevision(first, req, "demo:school-1", "rev-42", false, func() (any, error) {
+		loads++
+		return map[string]int{"count": 3}, nil
+	})
+	tag := first.Header().Get("ETag")
+	if first.Code != 200 || loads != 1 || first.Body.String() != `{"count":3}` || first.Header().Get("Cache-Control") != "private, no-cache" {
+		t.Fatalf("first: code=%d loads=%d body=%q headers=%v", first.Code, loads, first.Body.String(), first.Header())
+	}
+
+	req.Header.Set("If-None-Match", tag)
+	hit := httptest.NewRecorder()
+	RespondConditionalRevision(hit, req, "demo:school-1", "rev-42", false, func() (any, error) {
+		loads++
+		return nil, nil
+	})
+	if hit.Code != 304 || loads != 1 || hit.Body.Len() != 0 {
+		t.Fatalf("304 hit called loadBody: code=%d loads=%d", hit.Code, loads)
+	}
+
+	payload, err := EncodeJSONPayload("rev-42", map[string]string{"title": "cached"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytesReq := httptest.NewRequest("GET", "/api/v1/demo", nil)
+	bytesResp := httptest.NewRecorder()
+	RespondConditionalBytes(bytesResp, bytesReq, "demo:school-1", false, payload)
+	if bytesResp.Code != 200 || bytesResp.Body.String() != `{"title":"cached"}` || bytesResp.Header().Get("ETag") != tag || bytesResp.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("bytes 200: code=%d body=%q headers=%v", bytesResp.Code, bytesResp.Body.String(), bytesResp.Header())
+	}
+	bytesReq.Header.Set("If-None-Match", tag)
+	bytes304 := httptest.NewRecorder()
+	RespondConditionalBytes(bytes304, bytesReq, "demo:school-1", false, payload)
+	if bytes304.Code != 304 || bytes304.Body.Len() != 0 {
+		t.Fatalf("bytes 304: code=%d body=%q", bytes304.Code, bytes304.Body.String())
+	}
+}

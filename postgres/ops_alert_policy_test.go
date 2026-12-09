@@ -58,8 +58,8 @@ func TestOpsAlertPolicyRevisionAndExecutorReceipt(t *testing.T) {
 		t.Fatalf("receipts crossed executor scope: %+v, %v", state, err)
 	}
 	var revisions, events, audits int
-	err = repo.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM platform.ops_alert_policy_revisions),
-		(SELECT count(*) FROM platform.ops_alert_policy_outbox),
+	err = repo.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM platform.ops_alert_policy_revisions),
+		(SELECT count(*) FROM platform.outbox_events WHERE topic='platform.ops_alert_policy.changed'),
 		(SELECT count(*) FROM platform.audit WHERE action=$1)`, a.OpsAlertPolicyCapability).Scan(&revisions, &events, &audits)
 	if err != nil || revisions != 2 || events != 2 || audits != 2 {
 		t.Fatalf("published=%d outbox=%d audit=%d: %v", revisions, events, audits, err)

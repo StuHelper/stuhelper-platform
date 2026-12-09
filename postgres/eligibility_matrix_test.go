@@ -79,7 +79,7 @@ func TestInheritedEligibilityVersionTracksOnlyItsGlobalAction(t *testing.T) {
 		t.Fatalf("reset changed another school's revision: %+v", got)
 	}
 	var changed int
-	if err := owner.QueryRow(`SELECT count(*) FROM platform.audit WHERE school='buaa'`).Scan(&changed); err != nil || changed != 2 {
+	if err := owner.QueryRow(ctx, `SELECT count(*) FROM platform.audit WHERE school='buaa'`).Scan(&changed); err != nil || changed != 2 {
 		t.Fatalf("expected only the successful school set and reset in the audit, got %d, %v", changed, err)
 	}
 }
@@ -221,7 +221,7 @@ func TestEligibilitySchoolMatrixOverrideResetAndPerSchoolRevisions(t *testing.T)
 
 	// Both writes capture the authenticated actor, action, target and server time.
 	var recorded int
-	if err = owner.QueryRow(`SELECT count(DISTINCT action) FROM platform.audit WHERE actor='admin:buaa' AND target='buaa:resources.upload' AND action IN('eligibility.set','eligibility.reset') AND created_at IS NOT NULL AND reason=''`).Scan(&recorded); err != nil || recorded != 2 {
+	if err = owner.QueryRow(ctx, `SELECT count(DISTINCT action) FROM platform.audit WHERE actor='admin:buaa' AND target='buaa:resources.upload' AND action IN('eligibility.set','eligibility.reset') AND created_at IS NOT NULL AND reason=''`).Scan(&recorded); err != nil || recorded != 2 {
 		t.Fatalf("expected one audit action for set and one for reset, got %d, err=%v", recorded, err)
 	}
 }

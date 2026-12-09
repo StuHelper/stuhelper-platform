@@ -3,7 +3,7 @@
 //   sqlc v1.31.1
 // source: policies.sql
 
-package policysql
+package db
 
 import (
 	"context"
@@ -38,11 +38,12 @@ func (q *Queries) PolicyEffective(ctx context.Context, arg PolicyEffectiveParams
 }
 
 const policyHistory = `-- name: PolicyHistory :many
-SELECT revision,value_json,previous_value,updated_by,reason,updated_at
+SELECT revision, value_json, previous_value, updated_by, reason, updated_at
 FROM platform.system_policy_revisions
-WHERE policy_key=$1 AND school_id=$2
-AND ($3::bigint=0 OR revision < $3)
-ORDER BY revision DESC LIMIT $4
+WHERE policy_key = $1 AND school_id = $2
+  AND ($3::bigint = 0 OR revision < $3)
+ORDER BY revision DESC
+LIMIT $4
 `
 
 type PolicyHistoryParams struct {
@@ -94,8 +95,8 @@ func (q *Queries) PolicyHistory(ctx context.Context, arg PolicyHistoryParams) ([
 }
 
 const policyInsertAudit = `-- name: PolicyInsertAudit :exec
-INSERT INTO platform.audit (actor,action,target,data,created_at,school,module,reason)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+INSERT INTO platform.audit (actor, action, target, data, created_at, school, module, reason)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type PolicyInsertAuditParams struct {
@@ -124,7 +125,8 @@ func (q *Queries) PolicyInsertAudit(ctx context.Context, arg PolicyInsertAuditPa
 }
 
 const policyInsertRequest = `-- name: PolicyInsertRequest :exec
-INSERT INTO platform.policy_requests (actor,request_key,digest,result,created_at) VALUES ($1,$2,$3,$4,$5)
+INSERT INTO platform.policy_requests (actor, request_key, digest, result, created_at)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type PolicyInsertRequestParams struct {
@@ -147,8 +149,8 @@ func (q *Queries) PolicyInsertRequest(ctx context.Context, arg PolicyInsertReque
 }
 
 const policyInsertRevision = `-- name: PolicyInsertRevision :exec
-INSERT INTO platform.system_policy_revisions (policy_key,school_id,revision,value_json,previous_value,updated_by,reason,updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+INSERT INTO platform.system_policy_revisions (policy_key, school_id, revision, value_json, previous_value, updated_by, reason, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type PolicyInsertRevisionParams struct {
@@ -177,7 +179,7 @@ func (q *Queries) PolicyInsertRevision(ctx context.Context, arg PolicyInsertRevi
 }
 
 const policyLockKey = `-- name: PolicyLockKey :exec
-SELECT pg_advisory_xact_lock(hashtextextended($1::text,612093))
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 612093))
 `
 
 func (q *Queries) PolicyLockKey(ctx context.Context, policyKey string) error {
@@ -186,7 +188,7 @@ func (q *Queries) PolicyLockKey(ctx context.Context, policyKey string) error {
 }
 
 const policyLockRequest = `-- name: PolicyLockRequest :exec
-SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text)::text,612092))
+SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text, $2::text)::text, 612092))
 `
 
 type PolicyLockRequestParams struct {
@@ -200,7 +202,7 @@ func (q *Queries) PolicyLockRequest(ctx context.Context, arg PolicyLockRequestPa
 }
 
 const policyNotify = `-- name: PolicyNotify :exec
-SELECT pg_notify('stuhelper_policy_changed',$1::text)
+SELECT pg_notify('stuhelper_policy_changed', $1::text)
 `
 
 func (q *Queries) PolicyNotify(ctx context.Context, policyKey string) error {
@@ -209,7 +211,9 @@ func (q *Queries) PolicyNotify(ctx context.Context, policyKey string) error {
 }
 
 const policyRequest = `-- name: PolicyRequest :one
-SELECT digest,result FROM platform.policy_requests WHERE actor=$1 AND request_key=$2
+SELECT digest, result
+FROM platform.policy_requests
+WHERE actor = $1 AND request_key = $2
 `
 
 type PolicyRequestParams struct {
@@ -230,8 +234,9 @@ func (q *Queries) PolicyRequest(ctx context.Context, arg PolicyRequestParams) (P
 }
 
 const policyRevision = `-- name: PolicyRevision :one
-SELECT revision,value_json,previous_value,updated_by,reason,updated_at
-FROM platform.system_policy_revisions WHERE policy_key=$1 AND school_id=$2 AND revision=$3
+SELECT revision, value_json, previous_value, updated_by, reason, updated_at
+FROM platform.system_policy_revisions
+WHERE policy_key = $1 AND school_id = $2 AND revision = $3
 `
 
 type PolicyRevisionParams struct {
@@ -264,11 +269,14 @@ func (q *Queries) PolicyRevision(ctx context.Context, arg PolicyRevisionParams) 
 }
 
 const policySaveCurrent = `-- name: PolicySaveCurrent :exec
-INSERT INTO platform.system_policies (policy_key,school_id,value_json,revision,updated_by,reason,updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7)
-ON CONFLICT (policy_key,school_id) DO UPDATE SET
- value_json=EXCLUDED.value_json,revision=EXCLUDED.revision,updated_by=EXCLUDED.updated_by,
- reason=EXCLUDED.reason,updated_at=EXCLUDED.updated_at
+INSERT INTO platform.system_policies (policy_key, school_id, value_json, revision, updated_by, reason, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (policy_key, school_id) DO UPDATE SET
+  value_json = EXCLUDED.value_json,
+  revision = EXCLUDED.revision,
+  updated_by = EXCLUDED.updated_by,
+  reason = EXCLUDED.reason,
+  updated_at = EXCLUDED.updated_at
 `
 
 type PolicySaveCurrentParams struct {

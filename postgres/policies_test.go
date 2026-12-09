@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -24,23 +23,12 @@ import (
 	"github.com/StuHelper/stuhelper-platform/postgres"
 	policysdk "github.com/StuHelper/stuhelper-platform/sdk/policy"
 	"github.com/StuHelper/stuhelper-platform/transport"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/fx"
 )
 
 func policyRepo(t *testing.T, repo *postgres.Repository) postgres.PolicyRepository {
 	t.Helper()
-	var db, role string
-	if err := repo.DB.QueryRow(`SELECT current_database(),current_user`).Scan(&db, &role); err != nil {
-		t.Fatal(err)
-	}
-	dsn := os.Getenv("STUHELPER_PLATFORM_TEST_DSN") + " dbname=" + db + " user=" + role
-	pool, err := pgxpool.New(t.Context(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return postgres.PolicyRepository{Pool: pool}
+	return postgres.PolicyRepository{Pool: repo.Pool}
 }
 
 func withSchoolPolicy(t *testing.T) *policy.Registry {
@@ -144,7 +132,7 @@ func TestPolicyAdminHTTPValidationAuthorizationAndRollback(t *testing.T) {
 		t.Fatal(history, err)
 	}
 	var n int
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE target=$1 AND (
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.audit WHERE target=$1 AND (
 		(action='policy.update' AND data->'previous_value'='5' AND data->'value'='8') OR
 		(action='policy.rollback' AND data->'previous_value'='8' AND data->'value'='5'))`, policy.EligibilityCacheTTLKey).Scan(&n); err != nil || n != 2 {
 		t.Fatal(n, err)
@@ -294,7 +282,7 @@ func TestPolicyTransactionsConcurrencyAndNotify(t *testing.T) {
 	read(b, "school-a", "school", "true", 1)
 	read(b, "school-b", "global", "false", 0)
 
-	if _, err := owner.Exec(`ALTER TABLE platform.audit ADD CONSTRAINT reject_policy_test CHECK (reason <> 'reject synthetic')`); err != nil {
+	if _, err := owner.Exec(ctx, `ALTER TABLE platform.audit ADD CONSTRAINT reject_policy_test CHECK (reason <> 'reject synthetic')`); err != nil {
 		t.Fatal(err)
 	}
 	in.ExpectedRevision, in.IdempotencyKey, in.Reason = 1, "audit-failure", "reject synthetic"
@@ -307,15 +295,15 @@ func TestPolicyTransactionsConcurrencyAndNotify(t *testing.T) {
 		t.Fatal(history, err)
 	}
 	var outboxCommitted int
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.outbox_events WHERE topic='platform.policy.changed'`).Scan(&outboxCommitted); err != nil || outboxCommitted != 2 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.outbox_events WHERE topic='platform.policy.changed'`).Scan(&outboxCommitted); err != nil || outboxCommitted != 2 {
 		t.Fatalf("expected 2 committed policy outbox events, got %d err=%v", outboxCommitted, err)
 	}
 	var receipts int
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.policy_requests WHERE request_key='audit-failure'`).Scan(&receipts); err != nil || receipts != 0 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.policy_requests WHERE request_key='audit-failure'`).Scan(&receipts); err != nil || receipts != 0 {
 		t.Fatal(receipts, err)
 	}
 	var outboxAfterRollback int
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.outbox_events WHERE topic='platform.policy.changed'`).Scan(&outboxAfterRollback); err != nil || outboxAfterRollback != 2 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.outbox_events WHERE topic='platform.policy.changed'`).Scan(&outboxAfterRollback); err != nil || outboxAfterRollback != 2 {
 		t.Fatalf("rolled-back policy change persisted outbox event: %d err=%v", outboxAfterRollback, err)
 	}
 	select {
@@ -328,7 +316,7 @@ func TestPolicyTransactionsConcurrencyAndNotify(t *testing.T) {
 func TestPolicyMigrationAndRuntimePrivileges(t *testing.T) {
 	repo, owner := setup(t)
 	var role string
-	if err := repo.DB.QueryRow(`SELECT current_user`).Scan(&role); err != nil {
+	if err := repo.Pool.QueryRow(ctx, `SELECT current_user`).Scan(&role); err != nil {
 		t.Fatal(err)
 	}
 	for _, query := range []string{
@@ -338,7 +326,7 @@ func TestPolicyMigrationAndRuntimePrivileges(t *testing.T) {
 		"GRANT UPDATE (value_json) ON platform.system_policy_revisions TO " + role,
 		"GRANT UPDATE (digest) ON platform.policy_requests TO " + role,
 	} {
-		if _, err := owner.Exec(query); err != nil {
+		if _, err := owner.Exec(ctx, query); err != nil {
 			t.Fatal(err)
 		}
 		if err := repo.CheckRuntime(t.Context()); !errors.Is(err, eligibility.ErrUnavailable) {
@@ -346,22 +334,23 @@ func TestPolicyMigrationAndRuntimePrivileges(t *testing.T) {
 		}
 		switch {
 		case strings.HasPrefix(query, "REVOKE INSERT"):
-			_, _ = owner.Exec("GRANT INSERT ON platform.policy_requests TO " + role)
+			_, _ = owner.Exec(ctx, "GRANT INSERT ON platform.policy_requests TO "+role)
 		case strings.HasPrefix(query, "REVOKE DELETE"):
-			_, _ = owner.Exec("GRANT DELETE ON platform.policy_requests TO " + role)
+			_, _ = owner.Exec(ctx, "GRANT DELETE ON platform.policy_requests TO "+role)
 		case strings.Contains(query, "system_policy_revisions"):
-			_, _ = owner.Exec("REVOKE UPDATE ON platform.system_policy_revisions FROM " + role)
+			_, _ = owner.Exec(ctx, "REVOKE UPDATE ON platform.system_policy_revisions FROM "+role)
 		default:
-			_, _ = owner.Exec("REVOKE UPDATE ON platform.policy_requests FROM " + role)
+			_, _ = owner.Exec(ctx, "REVOKE UPDATE ON platform.policy_requests FROM "+role)
 		}
 	}
-	if _, err := owner.Exec(`INSERT INTO platform.policy_requests(actor,request_key,digest,result,created_at) VALUES('a','old','d','{}',now()-interval '25 hours')`); err != nil {
+	if _, err := owner.Exec(ctx, `INSERT INTO platform.policy_requests(actor,request_key,digest,result,created_at) VALUES('a','old','d','{}',now()-interval '25 hours')`); err != nil {
 		t.Fatal(err)
 	}
 	if removed, err := repo.Cleanup(t.Context(), time.Now()); err != nil || removed != 1 {
 		t.Fatalf("cleanup policy_requests: removed=%d err=%v", removed, err)
 	}
-	if _, err := owner.Exec(`DELETE FROM platform.schema_migrations WHERE version=10;
+	if _, err := owner.Exec(ctx, `DELETE FROM platform.goose_db_version WHERE version_id > 0;
+		DELETE FROM platform.schema_migration_checksums;
 		DROP TABLE platform.system_policies,platform.system_policy_revisions,platform.policy_requests,platform.outbox_events,platform.inbox_receipts,platform.inbox_revisions;
 		INSERT INTO platform.ops_alert_policy_revisions(revision,cooldown_seconds) VALUES (42,100)`); err != nil {
 		t.Fatal(err)
@@ -372,8 +361,8 @@ func TestPolicyMigrationAndRuntimePrivileges(t *testing.T) {
 		}
 	}
 	var existing, version int
-	if err := owner.QueryRow(`SELECT cooldown_seconds,(SELECT max(version) FROM platform.schema_migrations)
-		FROM platform.ops_alert_policy_revisions WHERE revision=42`).Scan(&existing, &version); err != nil || version != 10 || existing != 100 {
+	if err := owner.QueryRow(ctx, `SELECT cooldown_seconds,(SELECT max(version_id) FROM platform.goose_db_version WHERE is_applied)
+		FROM platform.ops_alert_policy_revisions WHERE revision=42`).Scan(&existing, &version); err != nil || version != 2 || existing != 100 {
 		t.Fatal(existing, version, err)
 	}
 }

@@ -57,7 +57,7 @@ func TestPlatformAdministratorAllCapabilitiesAndDelegation(t *testing.T) {
 	}
 	// No explicit grants are needed for the platform administrator.
 	var n int
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.admin_grants WHERE subject=$1`, boss.Key()).Scan(&n); err != nil || n != 0 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.admin_grants WHERE subject=$1`, boss.Key()).Scan(&n); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
 	role(t, s, "sensitive-business", "billing.refund", "verification.materials.read", "resources.manage")
@@ -74,17 +74,17 @@ func TestPlatformAdministratorAllCapabilitiesAndDelegation(t *testing.T) {
 	}
 	deny(t, s.Evaluate(ctx, member, "billing.refund", a.Global))
 	deny(t, s.Evaluate(ctx, member, "future-module.sensitive", scope))
-	if err = repo.DB.QueryRow(`SELECT count(*) FROM platform.admin_grants WHERE subject=$1`, member.Key()).Scan(&n); err != nil || n != 1 {
+	if err = repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.admin_grants WHERE subject=$1`, member.Key()).Scan(&n); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	if err = repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE action='role.grant' AND target=$1`, member.Key()).Scan(&n); err != nil || n != 1 {
+	if err = repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.audit WHERE action='role.grant' AND target=$1`, member.Key()).Scan(&n); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	_, err = s.Change(ctx, boss, boss.Key(), "self-all", mutation, false)
 	deny(t, err)
 	_, err = s.Change(ctx, member, member.Key(), "self-member", mutation, false)
 	deny(t, err)
-	if err = repo.DB.QueryRow(`SELECT count(*) FROM platform.admin_requests WHERE key IN('self-all','self-member')`).Scan(&n); err != nil || n != 0 {
+	if err = repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.admin_requests WHERE key IN('self-all','self-member')`).Scan(&n); err != nil || n != 0 {
 		t.Fatal("self grants wrote receipts", n, err)
 	}
 	// The built-in role template name cannot turn its holder into a platform admin.
@@ -92,9 +92,7 @@ func TestPlatformAdministratorAllCapabilitiesAndDelegation(t *testing.T) {
 	grant(t, s, delegate, "platform", "0", a.Global)
 	deny(t, s.Evaluate(ctx, delegate, "billing.refund", scope))
 	// Unavailable grant storage does not prevent a trusted administrator's evaluation.
-	if err = repo.DB.Close(); err != nil {
-		t.Fatal(err)
-	}
+	repo.Pool.Close()
 	if err = s.Evaluate(ctx, boss, "billing.refund", scope); err != nil {
 		t.Fatal(err)
 	}

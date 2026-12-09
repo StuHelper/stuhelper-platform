@@ -38,10 +38,21 @@ test('HTTP adapters cannot skip services and repositories cannot depend on upper
   assert.equal(importError(platform, `${platform}/admin/httpapi`, `${platform}/admin`), undefined);
 });
 test('platform infrastructure and policy respect public and persistence boundaries', () => {
-  for (const name of ['cache', 'outbox', 'policy', 'policy/httpapi', 'ratelimit', 'sdk/policy', 'telemetry']) {
+  for (const name of ['cache', 'migrate', 'outbox', 'policy', 'policy/httpapi', 'ratelimit', 'sdk/policy', 'telemetry']) {
     assert.equal(importError(owner, `${owner}/bootstrap`, `${platform}/${name}`), undefined);
   }
-  assert.match(importError(owner, `${owner}/postgres`, `${platform}/postgres/internal/policysql`), /Cross-module/);
+  assert.match(importError(owner, `${owner}/postgres`, `${platform}/postgres/internal/db`), /Cross-module/);
+  assert.match(importError(owner, `${owner}/service`, `${platform}/migrate`), /Non-repository package imports migrate/);
+  assert.match(importError(owner, `${owner}/cmd/example/httpapi`, `${platform}/migrate`), /Non-repository package imports migrate/);
+  assert.match(importError(owner, `${owner}/cmd/example/httpapi`, `${platform}/outbox`), /Non-repository package imports outbox/);
+  assert.equal(importError(owner, `${owner}/cmd/server`, `${platform}/migrate`), undefined);
+  assert.equal(importError(owner, `${owner}/postgres`, `${platform}/migrate`), undefined);
+  assert.match(importError(platform, `${platform}/policy`, `${platform}/migrate`), /Disallowed package imports migrate/);
+  assert.match(importError(platform, `${platform}/application`, `${platform}/migrate`), /Disallowed package imports migrate/);
+  assert.match(importError(platform, `${platform}/sdk`, `${platform}/migrate`), /Disallowed package imports migrate/);
+  assert.match(importError(platform, `${platform}/cmd/example/httpapi`, `${platform}/migrate`), /Disallowed package imports migrate/);
+  assert.equal(importError(platform, `${platform}/postgres`, `${platform}/migrate`), undefined);
+  assert.equal(importError(platform, `${platform}/examples/server`, `${platform}/migrate`), undefined);
   assert.match(importError(owner, `${owner}/httpapi`, `${platform}/outbox`), /Non-repository package imports outbox/);
   assert.match(importError(owner, `${owner}/service`, `${platform}/outbox`), /Non-repository package imports outbox/);
   assert.match(importError(owner, `${owner}/reviews`, `${platform}/outbox`), /Non-repository package imports outbox/);
@@ -51,7 +62,7 @@ test('platform infrastructure and policy respect public and persistence boundari
   assert.match(importError(owner, owner, `${platform}/outbox`), /Non-repository package imports outbox/);
   assert.equal(importError(owner, `${owner}/postgres`, `${platform}/outbox`), undefined);
   assert.match(importError(platform, `${platform}/policy/httpapi`, `${platform}/postgres`), /Handler bypasses service/);
-  assert.match(importError(platform, `${platform}/policy`, `${platform}/outbox`), /concrete postgres adapter/);
+  assert.match(importError(platform, `${platform}/policy`, `${platform}/outbox`), /Disallowed package imports outbox/);
   assert.match(importError(platform, `${platform}/cache`, `${platform}/policy`), /higher layer/);
   assert.equal(importError(platform, `${platform}/policy`, `${platform}/cache`), undefined);
 });

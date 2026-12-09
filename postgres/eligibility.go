@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,8 @@ import (
 	"time"
 
 	e "github.com/StuHelper/stuhelper-platform/eligibility"
+	"github.com/StuHelper/stuhelper-platform/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
 )
 
 type storedEligibilityRule struct {
@@ -70,65 +71,55 @@ func (r *Repository) Effective(ctx context.Context, action, school string) (e.Ru
 	if !e.ValidSchool(school) || !e.ValidAction(action) {
 		return e.Rule{}, e.ErrRule
 	}
+	if r == nil || r.Pool == nil {
+		return e.Rule{}, e.ErrUnavailable
+	}
 	call, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	var schoolRev int64
-	var baseline storedEligibilityRule
-	var schoolRaw []byte
-	err := r.DB.QueryRowContext(call, `
-SELECT COALESCE(scope.revision, 1), COALESCE(baseline.revision, 0), baseline.conditions, override.conditions
-FROM platform.configuration AS config
-LEFT JOIN platform.eligibility_revisions AS scope ON scope.school=$2
-LEFT JOIN platform.eligibility_rules AS baseline ON baseline.school='*' AND baseline.action=$1
-LEFT JOIN platform.eligibility_rules AS override ON $2<>'*' AND override.school=$2 AND override.action=$1
-WHERE config.singleton`, action, school).Scan(&schoolRev, &baseline.revision, &baseline.conditions, &schoolRaw)
+	row, err := db.New(r.Pool).EffectiveEligibilityRow(call, db.EffectiveEligibilityRowParams{
+		School: school,
+		Action: action,
+	})
 	if err != nil {
 		return e.Rule{}, unavailable(err)
 	}
-	return buildEffectiveRule(action, school, schoolRev, baseline, schoolRaw)
+	baseline := storedEligibilityRule{revision: row.BaselineRevision, conditions: row.BaselineConditions}
+	return buildEffectiveRule(action, school, row.SchoolRevision, baseline, row.OverrideConditions)
 }
 
 func (r *Repository) SchoolRules(ctx context.Context, school string) (e.Configuration, error) {
 	if !e.ValidSchool(school) {
 		return e.Configuration{}, e.ErrRule
 	}
+	if r == nil || r.Pool == nil {
+		return e.Configuration{}, e.ErrUnavailable
+	}
 	call, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	out := e.Configuration{School: school, Rules: map[string]e.Rule{}}
-	tx, err := r.DB.BeginTx(call, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	tx, err := r.Pool.BeginTx(call, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return out, unavailable(err)
 	}
-	defer tx.Rollback()
-	var schoolRev int64
-	if err = tx.QueryRowContext(call, `
-SELECT COALESCE(scope.revision, 1)
-FROM platform.configuration AS config
-LEFT JOIN platform.eligibility_revisions AS scope ON scope.school=$1
-WHERE config.singleton`, school).Scan(&schoolRev); err != nil {
-		return out, unavailable(err)
-	}
-	rows, err := tx.QueryContext(call, `SELECT school,action,revision,conditions FROM platform.eligibility_rules WHERE school IN($1,'*')`, school)
+	defer tx.Rollback(context.Background())
+
+	q := db.New(tx)
+	schoolRev, err := q.SchoolEligibilityRevision(call, school)
 	if err != nil {
 		return out, unavailable(err)
 	}
-	defer rows.Close()
+	rows, err := q.ListEligibilityRulesForSchool(call, school)
+	if err != nil {
+		return out, unavailable(err)
+	}
 	globalByAction := map[string]storedEligibilityRule{}
 	schoolByAction := map[string][]byte{}
-	for rows.Next() {
-		var rowSchool, rowAction string
-		var stored storedEligibilityRule
-		if err = rows.Scan(&rowSchool, &rowAction, &stored.revision, &stored.conditions); err != nil {
-			return out, unavailable(err)
+	for _, row := range rows {
+		if row.School == "*" {
+			globalByAction[row.Action] = storedEligibilityRule{revision: row.Revision, conditions: row.Conditions}
+		} else if row.School == school {
+			schoolByAction[row.Action] = row.Conditions
 		}
-		if rowSchool == "*" {
-			globalByAction[rowAction] = stored
-		} else if rowSchool == school {
-			schoolByAction[rowAction] = stored.conditions
-		}
-	}
-	if err = rows.Err(); err != nil {
-		return out, unavailable(err)
 	}
 	out.Version = strconv.FormatInt(schoolRev, 10)
 	for _, action := range e.Actions() {
@@ -138,86 +129,88 @@ WHERE config.singleton`, school).Scan(&schoolRev); err != nil {
 		}
 		out.Rules[action] = rule
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.Commit(call); err != nil {
 		return out, unavailable(err)
 	}
 	return out, nil
 }
 
-func checkReplay(ctx context.Context, tx *sql.Tx, actor, key, digest string, now time.Time) (e.Rule, bool, error) {
-	var previous string
-	var result []byte
-	var at time.Time
-	err := tx.QueryRowContext(ctx, `SELECT digest,result,created_at FROM platform.eligibility_requests WHERE actor=$1 AND key=$2`, actor, key).Scan(&previous, &result, &at)
-	if err == nil && now.Before(at.Add(24*time.Hour)) {
-		if previous != digest {
+func checkReplay(ctx context.Context, q *db.Queries, actor, key, digest string, now time.Time) (e.Rule, bool, error) {
+	row, err := q.GetEligibilityReplay(ctx, db.GetEligibilityReplayParams{Actor: actor, Key: key})
+	if err == nil && now.Before(row.CreatedAt.Time.Add(24*time.Hour)) {
+		if row.Digest != digest {
 			return e.Rule{}, false, e.ErrConflict
 		}
 		var out e.Rule
-		if json.Unmarshal(result, &out) != nil {
+		if json.Unmarshal(row.Result, &out) != nil {
 			return e.Rule{}, false, e.ErrUnavailable
 		}
 		return out, true, nil
 	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return e.Rule{}, false, unavailable(err)
 	}
 	return e.Rule{}, false, nil
 }
 
-func lockSchoolRevision(ctx context.Context, tx *sql.Tx, school string) (int64, error) {
-	var configRev int64
-	if err := tx.QueryRowContext(ctx, `SELECT revision FROM platform.configuration WHERE singleton`).Scan(&configRev); err != nil || configRev < 1 {
+func lockSchoolRevision(ctx context.Context, q *db.Queries, school string) (int64, error) {
+	configRev, err := q.ConfigRevision(ctx)
+	if err != nil || configRev < 1 {
 		if err != nil {
 			return 0, unavailable(err)
 		}
 		return 0, e.ErrUnavailable
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO platform.eligibility_revisions(school,revision) VALUES($1,1) ON CONFLICT(school) DO NOTHING`, school); err != nil {
+	if err := q.EnsureEligibilityRevision(ctx, school); err != nil {
 		return 0, unavailable(err)
 	}
-	var revision int64
-	if err := tx.QueryRowContext(ctx, `SELECT revision FROM platform.eligibility_revisions WHERE school=$1 FOR UPDATE`, school).Scan(&revision); err != nil {
+	revision, err := q.LockEligibilityRevision(ctx, school)
+	if err != nil {
 		return 0, unavailable(err)
 	}
 	return revision, nil
 }
 
-func lockGlobalEligibilityRule(ctx context.Context, tx *sql.Tx, action string) (storedEligibilityRule, error) {
+func lockGlobalEligibilityRule(ctx context.Context, q *db.Queries, action string) (storedEligibilityRule, error) {
 	// Global writes take an exclusive lock on this row. Holding a shared lock
 	// through the school commit also covers actions with no stored global rule.
-	var revision int64
-	if err := tx.QueryRowContext(ctx, `SELECT revision FROM platform.eligibility_revisions WHERE school='*' FOR SHARE`).Scan(&revision); err != nil {
+	if _, err := q.LockGlobalEligibilityRevisionShare(ctx); err != nil {
 		return storedEligibilityRule{}, unavailable(err)
 	}
-	var rule storedEligibilityRule
-	err := tx.QueryRowContext(ctx, `SELECT revision,conditions FROM platform.eligibility_rules WHERE school='*' AND action=$1`, action).
-		Scan(&rule.revision, &rule.conditions)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	row, err := q.GetGlobalEligibilityRule(ctx, action)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return storedEligibilityRule{}, unavailable(err)
 	}
-	return rule, nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedEligibilityRule{}, nil
+	}
+	return storedEligibilityRule{revision: row.Revision, conditions: row.Conditions}, nil
 }
 
 func (r *Repository) Apply(ctx context.Context, in e.Update) (e.Rule, error) {
+	if r == nil || r.Pool == nil {
+		return e.Rule{}, e.ErrUnavailable
+	}
 	call, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	out := e.Rule{}
-	tx, err := r.DB.BeginTx(call, nil)
+	tx, err := r.Pool.Begin(call)
 	if err != nil {
 		return out, unavailable(err)
 	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(call, `SELECT pg_advisory_xact_lock(hashtextextended($1,726391840114))`, in.Actor+":"+in.Key); err != nil {
+	defer tx.Rollback(context.Background())
+
+	q := db.New(tx)
+	if err := q.LockEligibilityRequest(call, in.Actor+":"+in.Key); err != nil {
 		return out, unavailable(err)
 	}
 	b, _ := json.Marshal([]any{in.School, in.Action, in.Change})
 	hash := sha256.Sum256(b)
 	digest := hex.EncodeToString(hash[:])
-	if cached, hit, replayErr := checkReplay(call, tx, in.Actor, in.Key, digest, in.At); replayErr != nil || hit {
+	if cached, hit, replayErr := checkReplay(call, q, in.Actor, in.Key, digest, in.At); replayErr != nil || hit {
 		return cached, replayErr
 	}
-	revision, err := lockSchoolRevision(call, tx, in.School)
+	revision, err := lockSchoolRevision(call, q, in.School)
 	if err != nil {
 		return out, err
 	}
@@ -227,7 +220,7 @@ func (r *Repository) Apply(ctx context.Context, in e.Update) (e.Rule, error) {
 	if in.School == "*" {
 		baseline = storedEligibilityRule{revision: revision + 1, conditions: conditions}
 	} else {
-		baseline, err = lockGlobalEligibilityRule(call, tx, in.Action)
+		baseline, err = lockGlobalEligibilityRule(call, q, in.Action)
 		if err != nil {
 			return out, err
 		}
@@ -241,72 +234,90 @@ func (r *Repository) Apply(ctx context.Context, in e.Update) (e.Rule, error) {
 		return e.Rule{}, err
 	}
 	result, _ := json.Marshal(out)
-	statements := []struct {
-		query string
-		args  []any
-	}{
-		{`DELETE FROM platform.eligibility_requests WHERE actor=$1 AND key=$2`, []any{in.Actor, in.Key}},
-		{`UPDATE platform.eligibility_revisions SET revision=revision+1 WHERE school=$1`, []any{in.School}},
-		{`INSERT INTO platform.eligibility_rules(school,action,conditions,revision) VALUES($1,$2,$3,$4)
-ON CONFLICT(school,action) DO UPDATE SET conditions=EXCLUDED.conditions,revision=EXCLUDED.revision`, []any{in.School, in.Action, conditions, revision + 1}},
-		{`INSERT INTO platform.eligibility_requests VALUES($1,$2,$3,$4,$5)`, []any{in.Actor, in.Key, digest, result, in.At}},
-		{`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES($1,'eligibility.set',$2,$3,$4,$5,'platform')`, []any{in.Actor, in.School + ":" + in.Action, result, in.At, in.School}},
+	at := pgTimestamptz(in.At)
+	if err := q.DeleteEligibilityRequest(call, db.DeleteEligibilityRequestParams{Actor: in.Actor, Key: in.Key}); err != nil {
+		return e.Rule{}, unavailable(err)
+	}
+	if err := q.BumpEligibilityRevision(call, in.School); err != nil {
+		return e.Rule{}, unavailable(err)
+	}
+	if err := q.UpsertEligibilityRule(call, db.UpsertEligibilityRuleParams{
+		School:     in.School,
+		Action:     in.Action,
+		Conditions: conditions,
+		Revision:   revision + 1,
+	}); err != nil {
+		return e.Rule{}, unavailable(err)
+	}
+	if err := q.InsertEligibilityRequest(call, db.InsertEligibilityRequestParams{
+		Actor:     in.Actor,
+		Key:       in.Key,
+		Digest:    digest,
+		Result:    result,
+		CreatedAt: at,
+	}); err != nil {
+		return e.Rule{}, unavailable(err)
+	}
+	if err := q.InsertEligibilityAudit(call, db.InsertEligibilityAuditParams{
+		Actor:     in.Actor,
+		Action:    "eligibility.set",
+		Target:    in.School + ":" + in.Action,
+		Data:      result,
+		CreatedAt: at,
+		School:    in.School,
+	}); err != nil {
+		return e.Rule{}, unavailable(err)
 	}
 	if in.School == "*" {
-		statements = append(statements, struct {
-			query string
-			args  []any
-		}{`UPDATE platform.configuration SET revision=revision+1 WHERE singleton`, nil})
-	}
-	for _, statement := range statements {
-		if _, err = tx.ExecContext(call, statement.query, statement.args...); err != nil {
+		if err := q.BumpConfigRevision(call); err != nil {
 			return e.Rule{}, unavailable(err)
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err = tx.Commit(call); err != nil {
 		return e.Rule{}, unavailable(err)
 	}
 	return out, nil
 }
 
 func (r *Repository) Reset(ctx context.Context, in e.ResetUpdate) (e.Rule, error) {
+	if r == nil || r.Pool == nil {
+		return e.Rule{}, e.ErrUnavailable
+	}
 	call, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	out := e.Rule{}
-	tx, err := r.DB.BeginTx(call, nil)
+	tx, err := r.Pool.Begin(call)
 	if err != nil {
 		return out, unavailable(err)
 	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(call, `SELECT pg_advisory_xact_lock(hashtextextended($1,726391840114))`, in.Actor+":"+in.Key); err != nil {
+	defer tx.Rollback(context.Background())
+
+	q := db.New(tx)
+	if err := q.LockEligibilityRequest(call, in.Actor+":"+in.Key); err != nil {
 		return out, unavailable(err)
 	}
 	b, _ := json.Marshal([]any{"reset", in.School, in.Action, in.Reset})
 	hash := sha256.Sum256(b)
 	digest := hex.EncodeToString(hash[:])
-	if cached, hit, replayErr := checkReplay(call, tx, in.Actor, in.Key, digest, in.At); replayErr != nil || hit {
+	if cached, hit, replayErr := checkReplay(call, q, in.Actor, in.Key, digest, in.At); replayErr != nil || hit {
 		return cached, replayErr
 	}
-	revision, err := lockSchoolRevision(call, tx, in.School)
+	revision, err := lockSchoolRevision(call, q, in.School)
 	if err != nil {
 		return out, err
 	}
-	baseline, err := lockGlobalEligibilityRule(call, tx, in.Action)
+	baseline, err := lockGlobalEligibilityRule(call, q, in.Action)
 	if err != nil {
 		return out, err
 	}
 	if eligibilityVersion(in.School, revision, baseline.revision) != in.Reset.ExpectedVersion {
 		return out, e.ErrConflict
 	}
-	deleted, err := tx.ExecContext(call, `DELETE FROM platform.eligibility_rules WHERE school=$1 AND action=$2`, in.School, in.Action)
+	deleted, err := q.DeleteEligibilityRule(call, db.DeleteEligibilityRuleParams{School: in.School, Action: in.Action})
 	if err != nil {
 		return out, unavailable(err)
 	}
-	rows, err := deleted.RowsAffected()
-	if err != nil {
-		return out, unavailable(err)
-	}
-	if rows == 0 {
+	if deleted == 0 {
 		return out, e.ErrConflict
 	}
 	out, err = buildEffectiveRule(in.Action, in.School, revision+1, baseline, nil)
@@ -314,20 +325,33 @@ func (r *Repository) Reset(ctx context.Context, in e.ResetUpdate) (e.Rule, error
 		return e.Rule{}, err
 	}
 	result, _ := json.Marshal(out)
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`DELETE FROM platform.eligibility_requests WHERE actor=$1 AND key=$2`, []any{in.Actor, in.Key}},
-		{`UPDATE platform.eligibility_revisions SET revision=revision+1 WHERE school=$1`, []any{in.School}},
-		{`INSERT INTO platform.eligibility_requests VALUES($1,$2,$3,$4,$5)`, []any{in.Actor, in.Key, digest, result, in.At}},
-		{`INSERT INTO platform.audit(actor,action,target,data,created_at,school,module) VALUES($1,'eligibility.reset',$2,$3,$4,$5,'platform')`, []any{in.Actor, in.School + ":" + in.Action, result, in.At, in.School}},
-	} {
-		if _, err = tx.ExecContext(call, statement.query, statement.args...); err != nil {
-			return e.Rule{}, unavailable(err)
-		}
+	at := pgTimestamptz(in.At)
+	if err := q.DeleteEligibilityRequest(call, db.DeleteEligibilityRequestParams{Actor: in.Actor, Key: in.Key}); err != nil {
+		return e.Rule{}, unavailable(err)
 	}
-	if err = tx.Commit(); err != nil {
+	if err := q.BumpEligibilityRevision(call, in.School); err != nil {
+		return e.Rule{}, unavailable(err)
+	}
+	if err := q.InsertEligibilityRequest(call, db.InsertEligibilityRequestParams{
+		Actor:     in.Actor,
+		Key:       in.Key,
+		Digest:    digest,
+		Result:    result,
+		CreatedAt: at,
+	}); err != nil {
+		return e.Rule{}, unavailable(err)
+	}
+	if err := q.InsertEligibilityAudit(call, db.InsertEligibilityAuditParams{
+		Actor:     in.Actor,
+		Action:    "eligibility.reset",
+		Target:    in.School + ":" + in.Action,
+		Data:      result,
+		CreatedAt: at,
+		School:    in.School,
+	}); err != nil {
+		return e.Rule{}, unavailable(err)
+	}
+	if err = tx.Commit(call); err != nil {
 		return e.Rule{}, unavailable(err)
 	}
 	return out, nil

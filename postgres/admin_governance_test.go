@@ -49,7 +49,7 @@ func TestRoleCreationGeneratesStableIdentifierAndAudit(t *testing.T) {
 		t.Fatalf("replay did not preserve the generated identifier: %+v, %v", replayed, err)
 	}
 	var recorded int
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE actor=$1 AND action='role.create' AND target=$2 AND created_at IS NOT NULL AND reason=''`, boss.Key(), created.ID).Scan(&recorded); err != nil || recorded != 1 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.audit WHERE actor=$1 AND action='role.create' AND target=$2 AND created_at IS NOT NULL AND reason=''`, boss.Key(), created.ID).Scan(&recorded); err != nil || recorded != 1 {
 		t.Fatalf("expected one automatic audit record, got %d, %v", recorded, err)
 	}
 }
@@ -454,7 +454,7 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 			t.Fatalf("%s dry_run: status %d", field, response.Code)
 		}
 		var receipts int
-		if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.admin_requests WHERE actor=$1 AND key=$2`, delegate.Key(), key).Scan(&receipts); err != nil || receipts != 0 {
+		if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.admin_requests WHERE actor=$1 AND key=$2`, delegate.Key(), key).Scan(&receipts); err != nil || receipts != 0 {
 			t.Fatalf("%s dry_run: receipts %d: %v", field, receipts, err)
 		}
 	}
@@ -528,7 +528,7 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 
 	// Replay with identical Idempotency-Key returns identical per-item results without extra audit rows.
 	var auditBefore int
-	if err = repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE target=$1`, u2.Key()).Scan(&auditBefore); err != nil || auditBefore != 3 {
+	if err = repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.audit WHERE target=$1`, u2.Key()).Scan(&auditBefore); err != nil || auditBefore != 3 {
 		t.Fatalf("unexpected u2 audit count: %d, err=%v", auditBefore, err)
 	}
 	replayBatch, err := client.BatchChangeAdminGrantsWithResponse(ctx, &sdk.BatchChangeAdminGrantsParams{IdempotencyKey: &batchKey}, sdk.AdminBatchGrantChangesInput{
@@ -540,7 +540,7 @@ func TestAdminAO03AtomicAndBatchGrantChanges(t *testing.T) {
 		t.Fatalf("batch replay failed: %+v, err=%v", replayBatch, err)
 	}
 	var auditAfter int
-	if err = repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE target=$1`, u2.Key()).Scan(&auditAfter); err != nil || auditAfter != auditBefore {
+	if err = repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.audit WHERE target=$1`, u2.Key()).Scan(&auditAfter); err != nil || auditAfter != auditBefore {
 		t.Fatalf("replay duplicated audit rows: %d -> %d", auditBefore, auditAfter)
 	}
 

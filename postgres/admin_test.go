@@ -127,7 +127,7 @@ func TestAdminDelegationSelfEscalationAndImmediateRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A new service instance observes the same durable grants without a cache.
-	restarted := a.Service{Repo: &p.Repository{DB: repo.DB}, Identity: s.Identity}
+	restarted := a.Service{Repo: &p.Repository{Pool: repo.Pool}, Identity: s.Identity}
 	input.ExpectedRevision = "1"
 	out, err = s.Change(ctx, delegate, member.Key(), "revoke", input, true)
 	if err != nil || out.Revision != "2" {
@@ -147,7 +147,7 @@ func TestAdminDelegationSelfEscalationAndImmediateRevocation(t *testing.T) {
 	_, err = s.Change(ctx, delegate, member.Key(), "legitimate", input, false)
 	deny(t, err)
 	var count int
-	if err = repo.DB.QueryRow(`SELECT count(*) FROM platform.admin_grants`).Scan(&count); err != nil || count != 0 {
+	if err = repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.admin_grants`).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
 }
@@ -172,13 +172,13 @@ func TestAdminAO02ConcurrentRevisionUniquenessAndReplay(t *testing.T) {
 		t.Fatal(success.Load())
 	}
 	var count int
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.admin_grants`).Scan(&count); err != nil || count != 1 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.admin_grants`).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE action='role.grant'`).Scan(&count); err != nil || count != 1 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.audit WHERE action='role.grant'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
-	if _, err := repo.DB.Exec(`INSERT INTO platform.admin_grants SELECT * FROM platform.admin_grants`); err == nil {
+	if _, err := repo.Pool.Exec(ctx, `INSERT INTO platform.admin_grants SELECT * FROM platform.admin_grants`); err == nil {
 		t.Fatal("database uniqueness missing")
 	}
 	in.ExpectedRevision = "1"
@@ -191,7 +191,7 @@ func TestAdminAO02ConcurrentRevisionUniquenessAndReplay(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if err := repo.DB.QueryRow(`SELECT count(*) FROM platform.audit WHERE action='role.revoke'`).Scan(&count); err != nil || count != 1 {
+	if err := repo.Pool.QueryRow(ctx, `SELECT count(*) FROM platform.audit WHERE action='role.revoke'`).Scan(&count); err != nil || count != 1 {
 		t.Fatal(count, err)
 	}
 	in.Scope.School = "another-school"
@@ -203,16 +203,16 @@ func TestAdminAtomicAuditFailureAndDatabaseIsolation(t *testing.T) {
 	repo, owner := setup(t)
 	s := a.Service{Repo: repo, Identity: &identity{}}
 	role(t, s, "resources", "resources.manage")
-	if _, err := repo.DB.Exec(`UPDATE platform.admin_roles SET definition='{}'`); err == nil {
+	if _, err := repo.Pool.Exec(ctx, `UPDATE platform.admin_roles SET definition='{}'`); err == nil {
 		t.Fatal("mutable role definition")
 	}
-	if _, err := repo.DB.Exec(`DELETE FROM platform.admin_roles`); err == nil {
+	if _, err := repo.Pool.Exec(ctx, `DELETE FROM platform.admin_roles`); err == nil {
 		t.Fatal("removable role definition")
 	}
-	if _, err := repo.DB.Exec(`UPDATE platform.admin_requests SET result='{}'`); err == nil {
+	if _, err := repo.Pool.Exec(ctx, `UPDATE platform.admin_requests SET result='{}'`); err == nil {
 		t.Fatal("mutable receipts")
 	}
-	_, err := owner.Exec(`CREATE FUNCTION platform.fail_admin_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic audit failure'; END $$; CREATE TRIGGER fail_admin BEFORE INSERT ON platform.audit FOR EACH ROW EXECUTE FUNCTION platform.fail_admin_audit()`)
+	_, err := owner.Exec(ctx, `CREATE FUNCTION platform.fail_admin_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic audit failure'; END $$; CREATE TRIGGER fail_admin BEFORE INSERT ON platform.audit FOR EACH ROW EXECUTE FUNCTION platform.fail_admin_audit()`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,10 +225,10 @@ func TestAdminAtomicAuditFailureAndDatabaseIsolation(t *testing.T) {
 		t.Fatal(current, err)
 	}
 	var count int
-	if err = owner.QueryRow(`SELECT count(*) FROM platform.admin_requests WHERE key='rollback'`).Scan(&count); err != nil || count != 0 {
+	if err = owner.QueryRow(ctx, `SELECT count(*) FROM platform.admin_requests WHERE key='rollback'`).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
-	if _, err = owner.Exec(`DROP TRIGGER fail_admin ON platform.audit`); err != nil {
+	if _, err = owner.Exec(ctx, `DROP TRIGGER fail_admin ON platform.audit`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.Change(ctx, boss, member.Key(), "rollback", in, false); err != nil {
@@ -281,7 +281,7 @@ func TestPlatformOperationsScopeFiltersCursorAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Historical audit lacking scope cannot be read using a scoped permission.
-	if _, err = repo.DB.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('historical','legacy','target','{}',now())`); err != nil {
+	if _, err = repo.Pool.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('historical','legacy','target','{}',now())`); err != nil {
 		t.Fatal(err)
 	}
 	page, err = s.Operations(ctx, delegate, a.Filter{Scope: school, Limit: 100, Action: "legacy"})
@@ -362,10 +362,11 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 	repo, owner := setup(t)
 	// Reconstruct the pre-admin schema in this test's disposable database while
 	// keeping an existing configuration audit, then exercise the actual migration.
-	if _, err := owner.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('old','eligibility.set','school:content.enter','{}',now());
- DELETE FROM platform.schema_migrations WHERE version >= 2;
+	if _, err := owner.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) VALUES('old','eligibility.set','school:content.enter','{}',now());
+ DELETE FROM platform.goose_db_version WHERE version_id > 0;
+ DELETE FROM platform.schema_migration_checksums;
  DROP TABLE platform.system_policies,platform.system_policy_revisions,platform.policy_requests,platform.outbox_events,platform.inbox_receipts,platform.inbox_revisions;
- DROP TABLE platform.ops_alert_policy_receipts,platform.ops_alert_policy_outbox,platform.ops_alert_policy_revisions;
+ DROP TABLE platform.ops_alert_policy_receipts,platform.ops_alert_policy_revisions;
  DROP TABLE platform.admin_grants,platform.admin_subjects,platform.admin_roles,platform.admin_requests;
  ALTER TABLE platform.audit DROP COLUMN school,DROP COLUMN group_id,DROP COLUMN module,DROP COLUMN reason,DROP COLUMN result`); err != nil {
 		t.Fatal(err)
@@ -376,26 +377,26 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 		}
 	}
 	var scope, reason string
-	if err := owner.QueryRow(`SELECT school,reason FROM platform.audit WHERE actor='old'`).Scan(&scope, &reason); err != nil || scope != "*" || reason != "" {
+	if err := owner.QueryRow(ctx, `SELECT school,reason FROM platform.audit WHERE actor='old'`).Scan(&scope, &reason); err != nil || scope != "*" || reason != "" {
 		t.Fatal(scope, reason, err)
 	}
 	var runtime string
-	if err := repo.DB.QueryRow(`SELECT current_user`).Scan(&runtime); err != nil {
+	if err := repo.Pool.QueryRow(ctx, `SELECT current_user`).Scan(&runtime); err != nil {
 		t.Fatal(err)
 	}
 	// runtime is generated by setup from a fixed prefix and decimal timestamp.
-	if _, err := owner.Exec(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA platform TO ` + runtime +
-		`;REVOKE UPDATE,DELETE ON platform.admin_roles FROM ` + runtime +
-		`;REVOKE UPDATE ON platform.admin_requests,platform.audit,platform.eligibility_requests FROM ` + runtime +
-		`;REVOKE UPDATE,DELETE,TRUNCATE ON platform.ops_alert_policy_revisions,platform.ops_alert_policy_outbox FROM ` + runtime +
-		`;REVOKE DELETE,TRUNCATE ON platform.ops_alert_policy_receipts FROM ` + runtime + restrictPolicyTables(runtime)); err != nil {
+	if _, err := owner.Exec(ctx, `GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA platform TO `+runtime+
+		`;REVOKE UPDATE,DELETE ON platform.admin_roles FROM `+runtime+
+		`;REVOKE UPDATE ON platform.admin_requests,platform.audit,platform.eligibility_requests FROM `+runtime+
+		`;REVOKE UPDATE,DELETE,TRUNCATE ON platform.ops_alert_policy_revisions FROM `+runtime+
+		`;REVOKE DELETE,TRUNCATE ON platform.ops_alert_policy_receipts FROM `+runtime+restrictPolicyTables(runtime)); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.CheckRuntime(ctx); err != nil {
 		t.Fatal(err)
 	}
 	s := a.Service{Repo: repo, Identity: &identity{}}
-	if _, err := owner.Exec(`INSERT INTO platform.audit(actor,action,target,data,created_at) SELECT 'test','page','object','{}',now() FROM generate_series(1,103)`); err != nil {
+	if _, err := owner.Exec(ctx, `INSERT INTO platform.audit(actor,action,target,data,created_at) SELECT 'test','page','object','{}',now() FROM generate_series(1,103)`); err != nil {
 		t.Fatal(err)
 	}
 	f := a.Filter{Scope: a.Global, Action: "page", Limit: 100}
@@ -410,10 +411,10 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 		t.Fatal(page, err)
 	}
 	now := time.Now().UTC()
-	if _, err = owner.Exec(`INSERT INTO platform.admin_requests(actor,key,digest,result,created_at) SELECT 'test',n::text,'digest','{}',$1 FROM generate_series(1,150) n`, now.Add(-25*time.Hour)); err != nil {
+	if _, err = owner.Exec(ctx, `INSERT INTO platform.admin_requests(actor,key,digest,result,created_at) SELECT 'test',n::text,'digest','{}',$1 FROM generate_series(1,150) n`, now.Add(-25*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = owner.Exec(`INSERT INTO platform.admin_requests VALUES('test','live','digest','{}',$1)`, now); err != nil {
+	if _, err = owner.Exec(ctx, `INSERT INTO platform.admin_requests VALUES('test','live','digest','{}',$1)`, now); err != nil {
 		t.Fatal(err)
 	}
 	n, err := repo.Cleanup(ctx, now)
@@ -421,7 +422,7 @@ func TestAdminMigrationRetentionAndPageBound(t *testing.T) {
 		t.Fatal(n, err)
 	}
 	var count int
-	if err = owner.QueryRow(`SELECT count(*) FROM platform.admin_requests`).Scan(&count); err != nil || count != 51 {
+	if err = owner.QueryRow(ctx, `SELECT count(*) FROM platform.admin_requests`).Scan(&count); err != nil || count != 51 {
 		t.Fatal(count, err)
 	}
 	role(t, s, "immutable", "resources.manage")
@@ -483,7 +484,7 @@ func TestAdminReplayExpiryRevokedTargetAndHTTPBoundaries(t *testing.T) {
 		t.Fatalf("reusing expired idempotency key failed without Cleanup: %+v %v", rev, err)
 	}
 	var grantCount int
-	if err := owner.QueryRow(`SELECT count(*) FROM platform.admin_grants WHERE subject=$1`, revokedSubject.Key()).Scan(&grantCount); err != nil || grantCount != 1 {
+	if err := owner.QueryRow(ctx, `SELECT count(*) FROM platform.admin_grants WHERE subject=$1`, revokedSubject.Key()).Scan(&grantCount); err != nil || grantCount != 1 {
 		t.Fatalf("expected 1 active grant after regrant, got %d (%v)", grantCount, err)
 	}
 

@@ -11,11 +11,12 @@ import (
 )
 
 const (
-	maxBatch        = 100
-	deliveryTimeout = 10 * time.Second
-	roundTimeout    = 2 * time.Minute
-	idlePoll        = time.Minute
-	commitReserve   = time.Second
+	maxBatch             = 100
+	deliveryTimeout      = 10 * time.Second
+	defaultLeaseDuration = 15 * time.Second
+	roundTimeout         = 2 * time.Minute
+	idlePoll             = time.Minute
+	commitReserve        = time.Second
 )
 
 const eventColumns = "e.id::text,e.topic,e.aggregate_id,e.revision,e.payload,e.created_at"
@@ -23,49 +24,10 @@ const eventColumns = "e.id::text,e.topic,e.aggregate_id,e.revision,e.payload,e.c
 func (q *Queue) aggregateHead() string {
 	return "NOT EXISTS (SELECT 1 FROM " + q.events + ` AS prior
 		WHERE prior.aggregate_id=e.aggregate_id AND prior.seq<e.seq
-		AND prior.status IN ('pending','dead_letter'))`
+		AND prior.status IN ('pending','delivering','dead_letter'))`
 }
 
 type Deliver func(context.Context, Event) error
-
-// RelayBatch holds row locks until delivery results are committed. A delivery
-// can repeat after an ambiguous commit, so consumers must use the event ID.
-func (q *Queue) RelayBatch(ctx context.Context, pool *pgxpool.Pool, limit int, deliver Deliver) (count int, err error) {
-	if limit < 1 || limit > maxBatch || deliver == nil {
-		return 0, ErrInvalid
-	}
-	ctx, cancel := context.WithTimeout(ctx, roundTimeout)
-	defer cancel()
-	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, "SELECT "+eventColumns+`, (e.first_failed_at + interval '24 hours' <= now()) IS TRUE, e.attempts
-			FROM `+q.events+` AS e WHERE e.status='pending' AND e.next_attempt_at<=now() AND `+q.aggregateHead()+`
-			ORDER BY e.seq LIMIT $1 FOR UPDATE OF e SKIP LOCKED`, limit)
-		if err != nil {
-			return err
-		}
-		batch, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (v claimedEvent, err error) {
-			err = row.Scan(&v.ID, &v.Topic, &v.AggregateID, &v.Revision, &v.Payload, &v.CreatedAt, &v.expired, &v.attempts)
-			return
-		})
-		if err != nil {
-			return err
-		}
-		for _, event := range batch {
-			if count > 0 && !timeForAnotherDelivery(ctx) {
-				break
-			}
-			if err := q.deliver(ctx, tx, event, deliver); err != nil {
-				return err
-			}
-			count++
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
-}
 
 type claimedEvent struct {
 	Event
@@ -73,32 +35,121 @@ type claimedEvent struct {
 	attempts int
 }
 
-func (q *Queue) deliver(ctx context.Context, tx pgx.Tx, e claimedEvent, send Deliver) error {
-	if e.expired {
-		_, err := tx.Exec(ctx, "UPDATE "+q.events+" SET status='dead_letter' WHERE id=$1", e.ID)
-		return err
+// RelayBatch executes the two-phase short-transaction lease protocol for up to
+// limit distinct aggregate heads. Each event is claimed in its own short Phase-1
+// transaction right before delivery so queued rows never sit leased in memory
+// while earlier deliveries run, and each delivery context is bounded strictly
+// inside the event's lease duration with a reserve for Phase-3 acknowledgement.
+func (q *Queue) RelayBatch(ctx context.Context, pool *pgxpool.Pool, limit int, deliver Deliver) (count int, err error) {
+	if limit < 1 || limit > maxBatch || deliver == nil {
+		return 0, ErrInvalid
 	}
-	budget := deliveryTimeout
+	ctx, cancel := context.WithTimeout(ctx, roundTimeout)
+	defer cancel()
+
+	owner := q.workerID() + ":" + randomWorkerID()[:16]
+	leaseDur := q.leaseDuration()
+	leaseSecs := leaseDur.Seconds()
+	seenAggregates := make([]string, 0, min(limit, 16))
+
+	for claimed := 0; claimed < limit; {
+		if claimed > 0 && !timeForAnotherDelivery(ctx) {
+			break
+		}
+
+		// Phase 1: Claim one eligible aggregate head in a short transaction and commit immediately.
+		var event claimedEvent
+		var found bool
+		var leaseStart time.Time
+		err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			err := tx.QueryRow(ctx, "SELECT "+eventColumns+`, (e.first_failed_at + interval '24 hours' <= statement_timestamp()) IS TRUE, e.attempts
+				FROM `+q.events+` AS e
+				WHERE ((e.status='pending' AND e.next_attempt_at<=statement_timestamp())
+				    OR (e.status='delivering' AND e.lease_until<=statement_timestamp()))
+				  AND NOT (e.aggregate_id = ANY($1::text[]))
+				  AND `+q.aggregateHead()+`
+				ORDER BY e.seq LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, seenAggregates).Scan(
+				&event.ID, &event.Topic, &event.AggregateID, &event.Revision, &event.Payload, &event.CreatedAt, &event.expired, &event.attempts,
+			)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			found = true
+			if event.expired {
+				_, err = tx.Exec(ctx, "UPDATE "+q.events+" SET status='dead_letter', lease_owner=NULL, lease_until=NULL WHERE id=$1", event.ID)
+				return err
+			}
+			// Record monotonic start time right before setting lease_until in PostgreSQL so
+			// post-commit remaining budget conservatively accounts for UPDATE + COMMIT latency.
+			leaseStart = time.Now()
+			_, err = tx.Exec(ctx, "UPDATE "+q.events+` SET status='delivering', lease_owner=$2,
+				lease_until=statement_timestamp()+make_interval(secs => $3::double precision) WHERE id=$1`,
+				event.ID, owner, leaseSecs)
+			return err
+		})
+		if err != nil {
+			return count, err
+		}
+		if !found {
+			break
+		}
+		claimed++
+		seenAggregates = append(seenAggregates, event.AggregateID)
+		if event.expired {
+			count++
+			continue
+		}
+
+		// Phase 2 & 3: Deliver only if sufficient remaining lease budget exists after commit.
+		ackReserve := min(commitReserve, leaseDur/4)
+		remaining := leaseDur - time.Since(leaseStart)
+		deliverBudget := min(deliveryTimeout, remaining-ackReserve)
+		if deliverBudget <= 0 {
+			// Claim/commit exhausted the lease; skip delivery so another worker can reclaim cleanly.
+			continue
+		}
+		deliverErr := q.invokeDeliver(ctx, event.Event, deliverBudget, deliver)
+		if err := q.ack(ctx, pool, event, owner, deliverErr); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
+func (q *Queue) invokeDeliver(ctx context.Context, e Event, budget time.Duration, send Deliver) error {
 	if deadline, ok := ctx.Deadline(); ok {
 		budget = min(budget, max(0, time.Until(deadline)-commitReserve))
 	}
 	attempt, cancel := context.WithTimeout(ctx, budget)
-	err := send(attempt, e.Event)
+	defer cancel()
+	err := send(attempt, e)
 	if err == nil {
 		err = attempt.Err()
 	}
-	cancel()
-	if err == nil {
-		_, err := tx.Exec(ctx, "UPDATE "+q.events+" SET status='delivered' WHERE id=$1", e.ID)
-		return err
-	}
-	delay := min(5<<min(e.attempts, 10), 3600)
-	_, err = tx.Exec(ctx, "UPDATE "+q.events+` SET attempts=attempts+1,
-		first_failed_at=coalesce(first_failed_at,statement_timestamp()),
-		status=CASE WHEN first_failed_at+interval '24 hours'<=statement_timestamp() THEN 'dead_letter' ELSE 'pending' END,
-		next_attempt_at=least(statement_timestamp()+make_interval(secs => $2::double precision),
-			coalesce(first_failed_at,statement_timestamp())+interval '24 hours') WHERE id=$1`, e.ID, float64(delay))
 	return err
+}
+
+func (q *Queue) ack(ctx context.Context, pool *pgxpool.Pool, e claimedEvent, owner string, deliverErr error) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if deliverErr == nil {
+			_, err := tx.Exec(ctx, "UPDATE "+q.events+` SET status='delivered', sent_at=statement_timestamp(),
+				lease_owner=NULL, lease_until=NULL WHERE id=$1 AND status='delivering' AND lease_owner=$2`, e.ID, owner)
+			return err
+		}
+		delay := min(5<<min(e.attempts, 10), 3600)
+		_, err := tx.Exec(ctx, "UPDATE "+q.events+` SET attempts=attempts+1,
+			first_failed_at=coalesce(first_failed_at,statement_timestamp()),
+			status=CASE WHEN coalesce(first_failed_at,statement_timestamp())+interval '24 hours'<=statement_timestamp() THEN 'dead_letter' ELSE 'pending' END,
+			next_attempt_at=least(statement_timestamp()+make_interval(secs => $3::double precision),
+				coalesce(first_failed_at,statement_timestamp())+interval '24 hours'),
+			lease_owner=NULL, lease_until=NULL
+			WHERE id=$1 AND status='delivering' AND lease_owner=$2`, e.ID, owner, float64(delay))
+		return err
+	})
 }
 
 func (q *Queue) CountDeadLetters(ctx context.Context, pool *pgxpool.Pool) (int64, error) {
@@ -128,7 +179,8 @@ func (q *Queue) ListDeadLetters(ctx context.Context, pool *pgxpool.Pool, limit i
 
 func (q *Queue) RequeueDeadLetter(ctx context.Context, pool *pgxpool.Pool, id string) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, "UPDATE "+q.events+` SET status='pending',attempts=0,first_failed_at=NULL,next_attempt_at=now()
+		tag, err := tx.Exec(ctx, "UPDATE "+q.events+` SET status='pending',attempts=0,first_failed_at=NULL,
+			next_attempt_at=statement_timestamp(),lease_owner=NULL,lease_until=NULL
 			WHERE id=$1 AND status='dead_letter'`, id)
 		if err != nil {
 			return err
@@ -231,7 +283,9 @@ func (q *Queue) drain(ctx context.Context, pool *pgxpool.Pool, send Deliver) err
 
 func (q *Queue) nextPoll(ctx context.Context, pool *pgxpool.Pool) (time.Duration, error) {
 	var seconds float64
-	err := pool.QueryRow(ctx, "SELECT coalesce(extract(epoch FROM min(e.next_attempt_at)-now()),60)::double precision FROM "+
-		q.events+" AS e WHERE e.status='pending' AND "+q.aggregateHead()).Scan(&seconds)
+	err := pool.QueryRow(ctx, `SELECT coalesce(extract(epoch FROM min(
+		CASE WHEN e.status='delivering' THEN e.lease_until ELSE e.next_attempt_at END
+	)-statement_timestamp()),60)::double precision FROM `+
+		q.events+` AS e WHERE e.status IN ('pending','delivering') AND `+q.aggregateHead()).Scan(&seconds)
 	return time.Duration(max(1, min(seconds, idlePoll.Seconds())) * float64(time.Second)), err
 }

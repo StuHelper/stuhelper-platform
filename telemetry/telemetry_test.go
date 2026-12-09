@@ -113,4 +113,72 @@ func TestObservePoolRedactsConnectionTopology(t *testing.T) {
 	}
 }
 
+type recordingTracer struct {
+	started int
+	ended   int
+}
+
+func (r *recordingTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	r.started++
+	return ctx
+}
+
+func (r *recordingTracer) TraceQueryEnd(_ context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	r.ended++
+}
+
+func TestNewPoolPreservesOTelPGXTracerWithConfigureCallbacks(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	o, err := New(Config{ServiceName: "platform-pool-test", TraceExporter: exporter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = o.Shutdown(context.Background()) })
+
+	// Case 1: configure clears Tracer to nil -> otelpgx tracer must still be installed.
+	poolNil, err := o.NewPool(t.Context(), "postgres://user:pass@127.0.0.1:5432/db", "pool-nil-tracer", func(cfg *pgxpool.Config) {
+		cfg.ConnConfig.Tracer = nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(poolNil.Close)
+	if poolNil.Config().ConnConfig.Tracer == nil {
+		t.Fatal("NewPool lost otelpgx tracer when configure set Tracer=nil")
+	}
+
+	// Case 2: configure installs custom tracer -> both otelpgx and custom tracer must run.
+	custom := &recordingTracer{}
+	poolCustom, err := o.NewPool(t.Context(), "postgres://user:pass@127.0.0.1:5432/db", "pool-custom-tracer", func(cfg *pgxpool.Config) {
+		cfg.ConnConfig.Tracer = custom
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(poolCustom.Close)
+	tracer := poolCustom.Config().ConnConfig.Tracer
+	if tracer == nil {
+		t.Fatal("NewPool lost tracer with custom configure")
+	}
+	parentCtx, parentSpan := o.traces.Tracer("test").Start(t.Context(), "parent")
+	ctx := tracer.TraceQueryStart(parentCtx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+	tracer.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{})
+	parentSpan.End()
+	if err := o.traces.ForceFlush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if custom.started != 1 || custom.ended != 1 {
+		t.Fatalf("custom tracer not invoked: started=%d ended=%d", custom.started, custom.ended)
+	}
+	var foundDBSpan bool
+	for _, s := range exporter.GetSpans() {
+		if s.SpanKind == oteltrace.SpanKindClient && s.Name == "postgresql.statement" {
+			foundDBSpan = true
+		}
+	}
+	if !foundDBSpan {
+		t.Fatalf("otelpgx client span missing when custom tracer was configured: %+v", exporter.GetSpans())
+	}
+}
+
 var _ trace.SpanExporter = (*tracetest.InMemoryExporter)(nil)

@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,21 +10,27 @@ import (
 	"strconv"
 	"strings"
 
+	sq "github.com/Masterminds/squirrel"
 	a "github.com/StuHelper/stuhelper-platform/admin"
+	"github.com/StuHelper/stuhelper-platform/postgres/internal/db"
+	"github.com/jackc/pgx/v5"
 )
+
+var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
 
 // PostgreSQL visibility pins committed membership, including transactions that
 // allocated an ID before the first page but had not yet committed. Retention
 // changes invalidate the snapshot instead of silently omitting removed rows.
 func (s *adminStore) ReadAudit(ctx context.Context, q a.AuditRequest) (a.AuditBatch, error) {
 	out := a.AuditBatch{Records: []a.Record{}}
-	var epoch int64
-	if err := s.tx.QueryRowContext(ctx, `SELECT revision FROM platform.audit_retention WHERE singleton`).Scan(&epoch); err != nil {
+	epoch, err := s.q.GetAuditRetentionEpoch(ctx)
+	if err != nil {
 		return out, adminError(err)
 	}
 	var visibility string
 	if q.Snapshot == "" {
-		if err := s.tx.QueryRowContext(ctx, `SELECT pg_current_snapshot()::text`).Scan(&visibility); err != nil {
+		visibility, err = s.q.CurrentSnapshotText(ctx)
+		if err != nil {
 			return out, adminError(err)
 		}
 		token := make([]byte, 16)
@@ -63,8 +68,12 @@ func (s *adminStore) ReadAudit(ctx context.Context, q a.AuditRequest) (a.AuditBa
 			}
 		}
 		if !foundPending {
-			if err := s.tx.QueryRowContext(ctx, `SELECT visibility::text FROM platform.audit_snapshots WHERE token=$1 AND epoch=$2 AND created_at > statement_timestamp()-interval '24 hours'`, q.Snapshot, epoch).Scan(&visibility); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
+			visibility, err = s.q.LookupAuditSnapshot(ctx, db.LookupAuditSnapshotParams{
+				Token: q.Snapshot,
+				Epoch: epoch,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
 					return out, a.ErrSnapshotExpired
 				}
 				return out, adminError(err)
@@ -72,28 +81,72 @@ func (s *adminStore) ReadAudit(ctx context.Context, q a.AuditRequest) (a.AuditBa
 		}
 		out.Snapshot = q.Snapshot
 	}
+
 	scopes, _ := json.Marshal(q.Scopes)
-	base := `SELECT id,actor,action,target,school,group_id,module,reason,result,created_at,COALESCE(data->>'role_id',''),COALESCE(data->>'revision','')
- FROM platform.audit a WHERE pg_visible_in_snapshot(recorded_xid,$1::pg_snapshot) AND EXISTS (SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS s(school text,"group" text,module text) WHERE (s.school='*' OR a.school=s.school) AND (s."group"='*' OR a.group_id=s."group") AND (s.module='*' OR a.module=s.module))
- AND ($3='' OR target=$3) AND ($4='' OR actor=$4) AND ($5='' OR action=$5)
- AND ($6::timestamptz IS NULL OR created_at >= $6) AND created_at < $7`
-	args := []any{visibility, scopes, q.Target, q.Actor, q.Action, nullableTime(q.From), q.Until}
-	var suffix string
-	switch {
-	case q.Before == nil:
-		args = append(args, q.Limit)
-		suffix = ` ORDER BY created_at DESC,(id::text) COLLATE "C" DESC LIMIT $8`
-	case strings.Compare("platform", q.Before.Source) < 0:
-		args = append(args, q.Before.Time, q.Limit)
-		suffix = ` AND created_at <= $8 ORDER BY created_at DESC,(id::text) COLLATE "C" DESC LIMIT $9`
-	case strings.Compare("platform", q.Before.Source) > 0:
-		args = append(args, q.Before.Time, q.Limit)
-		suffix = ` AND created_at < $8 ORDER BY created_at DESC,(id::text) COLLATE "C" DESC LIMIT $9`
-	default:
-		args = append(args, q.Before.Time, q.Before.ID, q.Limit)
-		suffix = ` AND (created_at,(id::text) COLLATE "C") < ($8,$9::text COLLATE "C") ORDER BY created_at DESC,(id::text) COLLATE "C" DESC LIMIT $10`
+	// Build dynamic audit query with Masterminds/squirrel (zero string-concatenated SQL).
+	// Keep `?` placeholder in subquery so outer psql (Dollar) numbers all parameters cleanly.
+	scopeExists := sq.Select("1").
+		From(`jsonb_to_recordset(?::jsonb) AS s(school text,"group" text,module text)`).
+		Where(`(s.school = '*' OR a.school = s.school)`).
+		Where(`(s."group" = '*' OR a.group_id = s."group")`).
+		Where(`(s.module = '*' OR a.module = s.module)`)
+	scopeSQL, _, err := scopeExists.ToSql()
+	if err != nil {
+		return out, adminError(err)
 	}
-	rows, err := s.tx.QueryContext(ctx, base+suffix, args...)
+
+	builder := psql.Select(
+		"id",
+		"actor",
+		"action",
+		"target",
+		"school",
+		"group_id",
+		"module",
+		"reason",
+		"result",
+		"created_at",
+		"COALESCE(data->>'role_id','')",
+		"COALESCE(data->>'revision','')",
+	).
+		From("platform.audit a").
+		Where("pg_visible_in_snapshot(recorded_xid, ?::pg_snapshot)", visibility).
+		Where("EXISTS ("+scopeSQL+")", scopes).
+		Where(sq.Lt{"created_at": q.Until})
+
+	if q.Target != "" {
+		builder = builder.Where(sq.Eq{"target": q.Target})
+	}
+	if q.Actor != "" {
+		builder = builder.Where(sq.Eq{"actor": q.Actor})
+	}
+	if q.Action != "" {
+		builder = builder.Where(sq.Eq{"action": q.Action})
+	}
+	if !q.From.IsZero() {
+		builder = builder.Where(sq.GtOrEq{"created_at": q.From})
+	}
+
+	if q.Before != nil {
+		switch cmp := strings.Compare("platform", q.Before.Source); {
+		case cmp < 0:
+			builder = builder.Where(sq.LtOrEq{"created_at": q.Before.Time})
+		case cmp > 0:
+			builder = builder.Where(sq.Lt{"created_at": q.Before.Time})
+		default:
+			builder = builder.Where(`(created_at, (id::text) COLLATE "C") < (?, ?::text COLLATE "C")`, q.Before.Time, q.Before.ID)
+		}
+	}
+
+	queryText, args, err := builder.
+		OrderBy(`created_at DESC`, `(id::text) COLLATE "C" DESC`).
+		Limit(uint64(q.Limit)).
+		ToSql()
+	if err != nil {
+		return out, adminError(err)
+	}
+
+	rows, err := s.tx.Query(ctx, queryText, args...)
 	if err != nil {
 		return out, adminError(err)
 	}
