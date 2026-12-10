@@ -16,6 +16,9 @@ type ConditionalOptions struct {
 	ETagRevision string
 	Public       bool
 	ComputeBody  func() (any, error)
+	// OnError handles errors returned by ComputeBody or JSON marshaling without
+	// writing ETag or Cache-Control headers. When nil, a 500 ProblemDetails is written.
+	OnError func(error)
 }
 
 // EncodedPayload pairs a revision token with UTF-8 JSON bytes already encoded once
@@ -35,10 +38,14 @@ func EncodeJSONPayload(etagRevision string, body any) (EncodedPayload, error) {
 	return EncodedPayload{ETagRevision: etagRevision, RawJSON: raw}, nil
 }
 
-func writeConditionalHeaders(w http.ResponseWriter, scopeVary, etagRevision string, public bool) string {
+func formatConditionalETag(scopeVary, etagRevision string) string {
 	encode := base64.RawURLEncoding.EncodeToString
 	scope := sha256.Sum256([]byte(scopeVary))
-	tag := `"v1:` + encode(scope[:]) + ":" + encode([]byte(etagRevision)) + `"`
+	return `"v1:` + encode(scope[:]) + ":" + encode([]byte(etagRevision)) + `"`
+}
+
+func writeConditionalHeaders(w http.ResponseWriter, scopeVary, etagRevision string, public bool) string {
+	tag := formatConditionalETag(scopeVary, etagRevision)
 	cacheControl := "public, no-cache"
 	if !public {
 		cacheControl = "private, no-cache"
@@ -61,14 +68,21 @@ func matchedConditionalRequest(r *http.Request, tag string) bool {
 
 // RespondConditionalRevision checks If-None-Match against a lightweight business
 // revision after live auth/authorization/guard checks. On 304 hit, loadBody is
-// never called; on miss, loadBody is invoked once and marshaled once.
-func RespondConditionalRevision(w http.ResponseWriter, r *http.Request, scopeVary, etagRevision string, public bool, loadBody func() (any, error)) {
+// never called; on miss, loadBody is invoked once and marshaled once. Any error
+// returned by loadBody or JSON marshaling is returned to the caller without
+// mutating ETag or Cache-Control response headers.
+func RespondConditionalRevision(w http.ResponseWriter, r *http.Request, scopeVary, etagRevision string, public bool, loadBody func() (any, error)) error {
+	var loadErr error
 	RespondConditionalJSON(w, r, ConditionalOptions{
 		ScopeVary:    scopeVary,
 		ETagRevision: etagRevision,
 		Public:       public,
 		ComputeBody:  loadBody,
+		OnError: func(err error) {
+			loadErr = err
+		},
 	})
+	return loadErr
 }
 
 // RespondConditionalBytes serves a pre-encoded L3 cached payload after live
@@ -97,8 +111,9 @@ func RespondConditionalJSON(w http.ResponseWriter, r *http.Request, o Conditiona
 		WriteProblem(w, r, ProblemDetails{Status: 500, Code: "internal_error"})
 		return
 	}
-	tag := writeConditionalHeaders(w, o.ScopeVary, o.ETagRevision, o.Public)
+	tag := formatConditionalETag(o.ScopeVary, o.ETagRevision)
 	if matchedConditionalRequest(r, tag) {
+		writeConditionalHeaders(w, o.ScopeVary, o.ETagRevision, o.Public)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -108,9 +123,14 @@ func RespondConditionalJSON(w http.ResponseWriter, r *http.Request, o Conditiona
 		encoded, err = json.Marshal(body)
 	}
 	if err != nil {
+		if o.OnError != nil {
+			o.OnError(err)
+			return
+		}
 		WriteProblem(w, r, ProblemDetails{Status: 500, Code: "internal_error"})
 		return
 	}
+	writeConditionalHeaders(w, o.ScopeVary, o.ETagRevision, o.Public)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {

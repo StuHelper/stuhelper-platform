@@ -20,8 +20,8 @@ func TestIncrementalMigrationSkipsAppliedVersionsWithoutAuditTableLock(t *testin
 	repo, owner := setup(t)
 
 	var appliedCount int
-	if err := owner.QueryRow(ctx, `SELECT count(*) FROM platform.goose_db_version WHERE is_applied AND version_id > 0`).Scan(&appliedCount); err != nil || appliedCount != 2 {
-		t.Fatalf("expected 2 applied goose migrations, got %d (err=%v)", appliedCount, err)
+	if err := owner.QueryRow(ctx, `SELECT count(*) FROM platform.goose_db_version WHERE is_applied AND version_id > 0`).Scan(&appliedCount); err != nil || appliedCount != 3 {
+		t.Fatalf("expected 3 applied goose migrations, got %d (err=%v)", appliedCount, err)
 	}
 
 	// Hold an active ACCESS SHARE lock on platform.audit via a runtime read transaction.
@@ -326,7 +326,7 @@ FROM platform.outbox_events WHERE topic = $1 ORDER BY seq ASC`, p.OpsAlertPolicy
 			var gooseCount, checksumCount int
 			if err := owner.QueryRow(ctx, `SELECT
  (SELECT count(*) FROM platform.goose_db_version WHERE is_applied AND version_id > 0),
- (SELECT count(*) FROM platform.schema_migration_checksums)`).Scan(&gooseCount, &checksumCount); err != nil || gooseCount != 2 || checksumCount != 2 {
+ (SELECT count(*) FROM platform.schema_migration_checksums)`).Scan(&gooseCount, &checksumCount); err != nil || gooseCount != 3 || checksumCount != 3 {
 				t.Fatalf("unexpected migration metadata counts: goose=%d checksum=%d err=%v", gooseCount, checksumCount, err)
 			}
 		})

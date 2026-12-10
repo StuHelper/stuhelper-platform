@@ -203,6 +203,15 @@ func (r *Repository) Cleanup(ctx context.Context, now time.Time) (int64, error) 
 			}
 		}
 	}
+	prunedOutbox, err := q.CallPruneDeliveredOutbox(call, db.CallPruneDeliveredOutboxParams{
+		Column1: pgTimestamptz(now.Add(-30 * 24 * time.Hour)),
+		Column2: 500,
+	})
+	if err != nil {
+		r.logFailure("cleanup_outbox", err)
+		return 0, e.ErrUnavailable
+	}
+	count += prunedOutbox
 	if err := tx.Commit(call); err != nil {
 		r.logFailure("cleanup_commit", err)
 		return 0, e.ErrUnavailable

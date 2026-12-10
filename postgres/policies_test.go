@@ -362,7 +362,7 @@ func TestPolicyMigrationAndRuntimePrivileges(t *testing.T) {
 	}
 	var existing, version int
 	if err := owner.QueryRow(ctx, `SELECT cooldown_seconds,(SELECT max(version_id) FROM platform.goose_db_version WHERE is_applied)
-		FROM platform.ops_alert_policy_revisions WHERE revision=42`).Scan(&existing, &version); err != nil || version != 2 || existing != 100 {
+		FROM platform.ops_alert_policy_revisions WHERE revision=42`).Scan(&existing, &version); err != nil || version != 3 || existing != 100 {
 		t.Fatal(existing, version, err)
 	}
 }

@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -100,10 +101,12 @@ func TestRespondConditionalRevisionAndBytesZeroDoubleMarshal(t *testing.T) {
 	var loads int
 	req := httptest.NewRequest("GET", "/api/v1/demo", nil)
 	first := httptest.NewRecorder()
-	RespondConditionalRevision(first, req, "demo:school-1", "rev-42", false, func() (any, error) {
+	if err := RespondConditionalRevision(first, req, "demo:school-1", "rev-42", false, func() (any, error) {
 		loads++
 		return map[string]int{"count": 3}, nil
-	})
+	}); err != nil {
+		t.Fatalf("first unexpected err: %v", err)
+	}
 	tag := first.Header().Get("ETag")
 	if first.Code != 200 || loads != 1 || first.Body.String() != `{"count":3}` || first.Header().Get("Cache-Control") != "private, no-cache" {
 		t.Fatalf("first: code=%d loads=%d body=%q headers=%v", first.Code, loads, first.Body.String(), first.Header())
@@ -111,12 +114,43 @@ func TestRespondConditionalRevisionAndBytesZeroDoubleMarshal(t *testing.T) {
 
 	req.Header.Set("If-None-Match", tag)
 	hit := httptest.NewRecorder()
-	RespondConditionalRevision(hit, req, "demo:school-1", "rev-42", false, func() (any, error) {
+	if err := RespondConditionalRevision(hit, req, "demo:school-1", "rev-42", false, func() (any, error) {
 		loads++
 		return nil, nil
-	})
+	}); err != nil {
+		t.Fatalf("304 unexpected err: %v", err)
+	}
 	if hit.Code != 304 || loads != 1 || hit.Body.Len() != 0 {
 		t.Fatalf("304 hit called loadBody: code=%d loads=%d", hit.Code, loads)
+	}
+
+	// On miss, errors returned by loadBody must propagate intact without writing ETag or overwriting Cache-Control.
+	errCases := []error{
+		errors.New("invalid_input"),
+		ErrForbidden,
+		context.Canceled,
+		ErrUnavailable,
+	}
+	for _, wantErr := range errCases {
+		errReq := httptest.NewRequest("GET", "/api/v1/demo", nil)
+		errReq.Header.Set("If-None-Match", `"v1:stale:etag"`)
+		errResp := httptest.NewRecorder()
+		errResp.Header().Set("Cache-Control", "no-store")
+		gotErr := RespondConditionalRevision(errResp, errReq, "demo:school-1", "rev-42", false, func() (any, error) {
+			return nil, wantErr
+		})
+		if !errors.Is(gotErr, wantErr) {
+			t.Fatalf("got err %v, want %v", gotErr, wantErr)
+		}
+		if errResp.Header().Get("ETag") != "" {
+			t.Fatalf("dirty ETag header written on loadBody error: %v", errResp.Header())
+		}
+		if errResp.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("Cache-Control overwritten on loadBody error: %v", errResp.Header())
+		}
+		if errResp.Body.Len() != 0 || errResp.Flushed {
+			t.Fatalf("unexpected response written on loadBody error: code=%d body=%q", errResp.Code, errResp.Body.String())
+		}
 	}
 
 	payload, err := EncodeJSONPayload("rev-42", map[string]string{"title": "cached"})

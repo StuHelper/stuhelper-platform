@@ -29,6 +29,22 @@ func (q *Queries) BumpConfigRevision(ctx context.Context) error {
 	return err
 }
 
+const callPruneDeliveredOutbox = `-- name: CallPruneDeliveredOutbox :one
+SELECT platform.prune_delivered_outbox($1::timestamptz, $2::integer)
+`
+
+type CallPruneDeliveredOutboxParams struct {
+	Column1 pgtype.Timestamptz
+	Column2 int32
+}
+
+func (q *Queries) CallPruneDeliveredOutbox(ctx context.Context, arg CallPruneDeliveredOutboxParams) (int64, error) {
+	row := q.db.QueryRow(ctx, callPruneDeliveredOutbox, arg.Column1, arg.Column2)
+	var prune_delivered_outbox int64
+	err := row.Scan(&prune_delivered_outbox)
+	return prune_delivered_outbox, err
+}
+
 const checkRuntimePrivileges = `-- name: CheckRuntimePrivileges :one
 SELECT
  (rolsuper OR rolcreaterole OR rolcreatedb
@@ -97,6 +113,7 @@ SELECT
   AND has_table_privilege(current_user, 'platform.outbox_events', 'INSERT')
   AND has_table_privilege(current_user, 'platform.outbox_events', 'UPDATE')
   AND NOT has_table_privilege(current_user, 'platform.outbox_events', 'DELETE,TRUNCATE')
+  AND has_function_privilege(current_user, 'platform.prune_delivered_outbox(timestamptz, integer)', 'EXECUTE')
   AND has_table_privilege(current_user, 'platform.inbox_receipts', 'SELECT')
   AND has_table_privilege(current_user, 'platform.inbox_receipts', 'INSERT')
   AND NOT has_table_privilege(current_user, 'platform.inbox_receipts', 'DELETE,TRUNCATE')
