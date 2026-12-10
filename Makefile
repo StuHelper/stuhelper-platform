@@ -7,6 +7,7 @@ setup:
 check: check-generated
 	test -n "$(STUHELPER_PLATFORM_TEST_DSN)" || (echo "Use scripts/check-with-postgres.sh"; exit 1)
 	pnpm exec stuhelper-check repository
+	pnpm exec stuhelper-check standards --gates=go-pgxpool,go-sqlc,go-outbox,go-etag --require-l3-cache
 	pnpm run check:docs
 	node scripts/check-contracts.mjs
 	node scripts/check-boundaries.mjs

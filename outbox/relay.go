@@ -158,6 +158,31 @@ func (q *Queue) CountDeadLetters(ctx context.Context, pool *pgxpool.Pool) (int64
 	return count, err
 }
 
+// BacklogStats returns pending, delivering, and dead-letter counts plus the oldest unconfirmed event time.
+func (q *Queue) BacklogStats(ctx context.Context, pool *pgxpool.Pool) (BacklogStats, error) {
+	var stats BacklogStats
+	err := pool.QueryRow(ctx, `SELECT
+		count(*) FILTER (WHERE status='pending')::bigint,
+		count(*) FILTER (WHERE status='delivering')::bigint,
+		count(*) FILTER (WHERE status='dead_letter')::bigint,
+		min(created_at) FILTER (WHERE status IN ('pending','delivering'))
+		FROM `+q.events).Scan(&stats.PendingCount, &stats.DeliveringCount, &stats.DeadLetterCount, &stats.OldestPendingAt)
+	return stats, err
+}
+
+// WaitForSchemaNotification waits on an already-listening connection for a notification matching schema.
+func WaitForSchemaNotification(ctx context.Context, conn *pgx.Conn, schema string) error {
+	for {
+		n, err := conn.WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		if schema == "" || n.Payload == schema {
+			return nil
+		}
+	}
+}
+
 func (q *Queue) ListDeadLetters(ctx context.Context, pool *pgxpool.Pool, limit int, afterID ...string) ([]DeadLetter, error) {
 	if limit < 1 || limit > maxBatch || len(afterID) > 1 {
 		return nil, ErrInvalid
