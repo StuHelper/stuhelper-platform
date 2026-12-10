@@ -501,3 +501,57 @@ CREATE TRIGGER slow_claim_trig BEFORE UPDATE ON `+q.events+` FOR EACH ROW EXECUT
 		t.Fatalf("healthy takeover failed: n=%d seen=%v err=%v", n2, seen, err)
 	}
 }
+
+func TestOutboxNonStarvationAndBacklogStats(t *testing.T) {
+	q, pool := isolatedQueue(t)
+	ctx := t.Context()
+
+	// Seed 1,000 aggregates in future backoff, 200 dead-letter aggregates (one with a queued successor),
+	// and 50 ready healthy aggregates.
+	if _, err := pool.Exec(ctx, `INSERT INTO `+q.events+` (topic,aggregate_id,revision,payload,status,attempts,first_failed_at,next_attempt_at)
+		SELECT 'example.changed','backoff-'||n::text,1,'{"k":"backoff"}'::jsonb,'pending',1,clock_timestamp(),clock_timestamp()+interval '1 hour'
+		FROM generate_series(1,1000) n`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO `+q.events+` (topic,aggregate_id,revision,payload,status,attempts,first_failed_at,next_attempt_at)
+		SELECT 'example.changed','dead-'||n::text,1,'{"k":"dead"}'::jsonb,'dead_letter',10,clock_timestamp()-interval '25 hours',clock_timestamp()
+		FROM generate_series(1,200) n`); err != nil {
+		t.Fatal(err)
+	}
+	// Successor behind dead-1 must remain blocked until dead-1 is requeued and delivered.
+	enqueue(t, q, pool, "dead-1", 2)
+	for i := 1; i <= 50; i++ {
+		enqueue(t, q, pool, fmt.Sprintf("healthy-%d", i), 1)
+	}
+
+	before, err := q.BacklogStats(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.PendingCount != 1051 || before.DeliveringCount != 0 || before.DeadLetterCount != 200 || before.OldestPendingAt == nil {
+		t.Fatalf("unexpected initial backlog stats: %+v", before)
+	}
+
+	delivered := map[string]bool{}
+	n, err := q.RelayBatch(ctx, pool, 100, func(_ context.Context, ev Event) error {
+		delivered[ev.AggregateID] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 50 || len(delivered) != 50 {
+		t.Fatalf("expected 50 healthy aggregates delivered without starvation, got n=%d len=%d", n, len(delivered))
+	}
+	if delivered["dead-1"] {
+		t.Fatal("successor behind dead-letter head must not overtake dead-letter event")
+	}
+
+	after, err := q.BacklogStats(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.PendingCount != 1001 || after.DeliveringCount != 0 || after.DeadLetterCount != 200 {
+		t.Fatalf("unexpected post-relay backlog stats: %+v", after)
+	}
+}

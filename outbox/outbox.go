@@ -16,11 +16,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const ListenChannel = "stuhelper_outbox"
+
 var (
 	ErrInvalid       = errors.New("invalid outbox input")
 	ErrNotDeadLetter = errors.New("event is not a dead letter")
 	ErrStaleRevision = errors.New("inbox revision is stale")
 )
+
+// BacklogStats reports current outbox queue depth and oldest pending event timestamp.
+type BacklogStats struct {
+	PendingCount    int64
+	DeliveringCount int64
+	DeadLetterCount int64
+	OldestPendingAt *time.Time
+}
 
 var schemaName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
@@ -64,6 +74,11 @@ func New(schema string) (*Queue, error) {
 		inboxHeads: quoted + ".inbox_revisions",
 		WorkerID:   randomWorkerID(),
 	}, nil
+}
+
+// Schema returns the PostgreSQL schema owned by this outbox queue.
+func (q *Queue) Schema() string {
+	return q.schema
 }
 
 func randomWorkerID() string {

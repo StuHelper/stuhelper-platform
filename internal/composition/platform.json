@@ -34,7 +34,8 @@
         "outbox/outbox_test.go#TestConcurrentRelayOrderRetryAndDeadLetter"
       ],
       "OUTBOX-LEASE-01": [
-        "outbox/outbox_test.go#TestOutboxLeaseShortTxAndCrashTakeover"
+        "outbox/outbox_test.go#TestOutboxLeaseShortTxAndCrashTakeover",
+        "outbox/outbox_test.go#TestOutboxNonStarvationAndBacklogStats"
       ],
       "MIGRATE-GOOSE-01": [
         "postgres/migration_test.go#TestMigrateGooseUpgradesLegacyV0140DatabaseLosslessly",
