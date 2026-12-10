@@ -53,7 +53,8 @@ func restrictPolicyTables(role string) string {
 	return `;REVOKE UPDATE,DELETE,TRUNCATE ON platform.system_policy_revisions,platform.inbox_receipts FROM ` + role +
 		`;REVOKE UPDATE,TRUNCATE ON platform.policy_requests FROM ` + role +
 		`;REVOKE DELETE,TRUNCATE ON platform.system_policies,platform.outbox_events,platform.inbox_revisions FROM ` + role +
-		`;REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON platform.goose_db_version,platform.schema_migration_checksums FROM ` + role
+		`;REVOKE INSERT,UPDATE,DELETE,TRUNCATE ON platform.goose_db_version,platform.schema_migration_checksums FROM ` + role +
+		`;GRANT EXECUTE ON FUNCTION platform.prune_delivered_outbox(timestamptz, integer) TO ` + role
 }
 
 func TestRuntimeCheckRejectsWritableMigrationMetadata(t *testing.T) {
@@ -408,5 +409,37 @@ func TestEligibilityActionWhitelistAndMalformedInputsNeverReturn503(t *testing.T
 	}
 	if _, err := s.Get(ctx, "buaa", "content.enter"); !errors.Is(err, e.ErrUnavailable) {
 		t.Fatalf("expected ErrUnavailable for corrupted DB condition, got %v", err)
+	}
+}
+
+func TestCleanupPrunesDeliveredPlatformOutbox(t *testing.T) {
+	repo, owner := setup(t)
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	oldSent := now.Add(-31 * 24 * time.Hour)
+	freshSent := now.Add(-5 * 24 * time.Hour)
+	if _, err := owner.Exec(ctx, `
+		INSERT INTO platform.outbox_events (topic, aggregate_id, revision, payload, status, sent_at, created_at)
+		VALUES
+			('platform.ops_alert_policy.changed', 'ops_alert_policy', 1, '{}', 'delivered', $1, $1),
+			('platform.ops_alert_policy.changed', 'ops_alert_policy', 2, '{}', 'delivered', $2, $2),
+			('platform.ops_alert_policy.changed', 'ops_alert_policy', 3, '{}', 'pending', NULL, $1),
+			('platform.ops_alert_policy.changed', 'ops_alert_policy', 4, '{}', 'dead_letter', NULL, $1)
+	`, oldSent, freshSent); err != nil {
+		t.Fatal(err)
+	}
+	// Runtime role cannot DELETE directly on platform.outbox_events.
+	if _, err := repo.Pool.Exec(ctx, `DELETE FROM platform.outbox_events`); err == nil {
+		t.Fatal("runtime role unexpectedly allowed direct DELETE on platform.outbox_events")
+	}
+	removed, err := repo.Cleanup(ctx, now)
+	if err != nil {
+		t.Fatalf("Cleanup failed: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("expected 1 pruned outbox row, got %d", removed)
+	}
+	var remaining int
+	if err := owner.QueryRow(ctx, `SELECT count(*) FROM platform.outbox_events`).Scan(&remaining); err != nil || remaining != 3 {
+		t.Fatalf("expected 3 remaining outbox rows (fresh delivered, pending, dead_letter), got %d (%v)", remaining, err)
 	}
 }

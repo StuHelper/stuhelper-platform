@@ -13,8 +13,8 @@ importers:
   .:
     devDependencies:
       '@stuhelper/engineering-tools':
-        specifier: git+https://github.com/StuHelper/stuhelper-tooling.git#179785805eeb9d63b93eee1a2e1de1016a674958
-        version: https://codeload.github.com/StuHelper/stuhelper-tooling/tar.gz/179785805eeb9d63b93eee1a2e1de1016a674958
+        specifier: github:StuHelper/stuhelper-tooling#0647278b104ba0c3a53e0795d78625d7a73248ab
+        version: https://codeload.github.com/StuHelper/stuhelper-tooling/tar.gz/0647278b104ba0c3a53e0795d78625d7a73248ab
       lefthook:
         specifier: 2.2.4
         version: 2.2.4
@@ -65,8 +65,8 @@ packages:
     resolution: {integrity: sha512-dEyx4uHh6Pc6ZkdU9Xe8rA4h12Odq6QKU/fqseBn07xwVwskhHiF3KHhqmw5BR+jAiFTvKTmwCafFql/k1pSzA==}
     engines: {node: '>=18.17.0', npm: '>=9.5.0'}
 
-  '@stuhelper/engineering-tools@https://codeload.github.com/StuHelper/stuhelper-tooling/tar.gz/179785805eeb9d63b93eee1a2e1de1016a674958':
-    resolution: {gitHosted: true, integrity: sha512-jnv2lfi184kAhFXfXD/p7y0UYjx/6Cs9FQfXCnWH1FGNVWmQeMygSSuOVL/Es38k0a1NMIXU40/UHEK+nKJVjQ==, tarball: https://codeload.github.com/StuHelper/stuhelper-tooling/tar.gz/179785805eeb9d63b93eee1a2e1de1016a674958}
+  '@stuhelper/engineering-tools@https://codeload.github.com/StuHelper/stuhelper-tooling/tar.gz/0647278b104ba0c3a53e0795d78625d7a73248ab':
+    resolution: {gitHosted: true, integrity: sha512-eXlo/MtTrr/mcIvYt82xgtWT8uZl/z5OskASbY381gcRzHWG7GsNVoCW7EzILz6iQ4tCuwUwrGvOQ32s+U4ZhQ==, tarball: https://codeload.github.com/StuHelper/stuhelper-tooling/tar.gz/0647278b104ba0c3a53e0795d78625d7a73248ab}
     version: 0.1.19
     engines: {node: 24.22.1, pnpm: 10.33.4}
     hasBin: true
@@ -496,7 +496,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@stuhelper/engineering-tools@https://codeload.github.com/StuHelper/stuhelper-tooling/tar.gz/179785805eeb9d63b93eee1a2e1de1016a674958':
+  '@stuhelper/engineering-tools@https://codeload.github.com/StuHelper/stuhelper-tooling/tar.gz/0647278b104ba0c3a53e0795d78625d7a73248ab':
     dependencies:
       '@babel/parser': 7.29.9
       '@vue/compiler-dom': 3.5.44
