@@ -18,7 +18,7 @@ type SourceLimiter struct {
 	MaxEntries int
 }
 
-func (l *SourceLimiter) Allow(source string) bool {
+func (l *SourceLimiter) init() {
 	l.once.Do(func() {
 		limit, window, capacity := l.Limit, l.Window, l.MaxEntries
 		if limit <= 0 {
@@ -32,8 +32,21 @@ func (l *SourceLimiter) Allow(source string) bool {
 		}
 		l.buckets = ratelimit.New[string](capacity, limit, window)
 	})
+}
+
+func (l *SourceLimiter) Allow(source string) bool {
+	l.init()
 	if l.Now != nil {
 		return l.buckets.AllowAt(l.Now(), source)
 	}
 	return l.buckets.Allow(source)
+}
+
+// Blocked reports whether source has exhausted its bucket without consuming a token.
+func (l *SourceLimiter) Blocked(source string) bool {
+	l.init()
+	if l.Now != nil {
+		return l.buckets.BlockedAt(l.Now(), source)
+	}
+	return l.buckets.Blocked(source)
 }

@@ -170,3 +170,69 @@ func TestRespondConditionalRevisionAndBytesZeroDoubleMarshal(t *testing.T) {
 		t.Fatalf("bytes 304: code=%d body=%q", bytes304.Code, bytes304.Body.String())
 	}
 }
+
+func TestWithETagTransformerShortCircuits304WithoutComputeBody(t *testing.T) {
+	transform := func(upstream string) string {
+		return FormatConditionalETag("outer", upstream)
+	}
+	rawTag := FormatConditionalETag("inner", "rev-9")
+	wantTag := transform(rawTag)
+	if rawTag == wantTag {
+		t.Fatal("transformed tag must differ from internal upstream tag")
+	}
+
+	var loads int
+	req := httptest.NewRequest("GET", "/api/v1/demo", nil)
+	req = req.WithContext(WithETagTransformer(req.Context(), transform))
+	first := httptest.NewRecorder()
+	if err := RespondConditionalRevision(first, req, "inner", "rev-9", false, func() (any, error) {
+		loads++
+		return map[string]int{"ok": 1}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if first.Code != 200 || loads != 1 || first.Header().Get("ETag") != wantTag {
+		t.Fatalf("first: code=%d loads=%d etag=%q want=%q", first.Code, loads, first.Header().Get("ETag"), wantTag)
+	}
+
+	// Internal upstream tag must NOT match when boundary transformer is active.
+	rawReq := httptest.NewRequest("GET", "/api/v1/demo", nil)
+	rawReq = rawReq.WithContext(WithETagTransformer(rawReq.Context(), transform))
+	rawReq.Header.Set("If-None-Match", rawTag)
+	rawMiss := httptest.NewRecorder()
+	if err := RespondConditionalRevision(rawMiss, rawReq, "inner", "rev-9", false, func() (any, error) {
+		loads++
+		return map[string]int{"ok": 1}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rawMiss.Code != 200 || loads != 2 {
+		t.Fatalf("raw internal ETag unexpectedly matched: code=%d loads=%d", rawMiss.Code, loads)
+	}
+
+	// Boundary-transformed tag short-circuits 304 without calling loadBody.
+	hitReq := httptest.NewRequest("GET", "/api/v1/demo", nil)
+	hitReq = hitReq.WithContext(WithETagTransformer(hitReq.Context(), transform))
+	hitReq.Header.Set("If-None-Match", wantTag)
+	hitResp := httptest.NewRecorder()
+	if err := RespondConditionalRevision(hitResp, hitReq, "inner", "rev-9", false, func() (any, error) {
+		loads++
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if hitResp.Code != 304 || loads != 2 || hitResp.Header().Get("ETag") != wantTag || hitResp.Body.Len() != 0 {
+		t.Fatalf("304 hit failed: code=%d loads=%d etag=%q body=%q", hitResp.Code, loads, hitResp.Header().Get("ETag"), hitResp.Body.String())
+	}
+
+	// RespondConditionalBytes also honors WithETagTransformer.
+	payload, err := EncodeJSONPayload("rev-9", map[string]int{"ok": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytesHit := httptest.NewRecorder()
+	RespondConditionalBytes(bytesHit, hitReq, "inner", false, payload)
+	if bytesHit.Code != 304 || bytesHit.Header().Get("ETag") != wantTag || bytesHit.Body.Len() != 0 {
+		t.Fatalf("bytes 304 hit failed: code=%d etag=%q", bytesHit.Code, bytesHit.Header().Get("ETag"))
+	}
+}
