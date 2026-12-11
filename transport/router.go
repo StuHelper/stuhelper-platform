@@ -150,7 +150,7 @@ func NewHandler(registry *module.Registry, routes []Route, authn Authenticator, 
 		}
 		mux.Handle(route.Method+" "+route.Path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if route.Limiter != nil && !route.Limiter.Allow(requestSource(r, route.Source)) {
-				problem(w, r, http.StatusTooManyRequests, "rate_limited")
+				WriteProblem(w, r, ProblemDetails{Status: http.StatusTooManyRequests, Code: "rate_limited", RetryAfterSeconds: 1})
 				return
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
