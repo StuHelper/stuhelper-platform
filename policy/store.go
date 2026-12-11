@@ -40,6 +40,12 @@ type Repository interface {
 	Listen(context.Context, func(key string)) error
 }
 
+// BatchEffectiveRepository is an optional extension allowing Store.List to
+// preload all effective policies for a scope in a single database round trip.
+type BatchEffectiveRepository interface {
+	EffectiveBatch(ctx context.Context, school string, keys []string) (map[string]Persisted, error)
+}
+
 type Transaction interface {
 	Lock(context.Context, string, string, string) error
 	Request(context.Context, string, string) (string, Current, error)
@@ -164,17 +170,65 @@ func (g Getter[T]) Get(ctx context.Context, school string) (T, error) {
 	return value, err
 }
 
+func currentFromPersisted(target Target, d Descriptor, v Persisted, found bool) (Current, error) {
+	if !found {
+		return Current{Key: target.Key, SchoolID: target.SchoolID, Source: "default", Value: d.Default}, nil
+	}
+	value, err := d.normalize(v.Value)
+	if err != nil {
+		return Current{}, ErrUnavailable
+	}
+	revision, source := v.Revision.Revision, "global"
+	if v.SchoolID != "" {
+		source = "school"
+	}
+	if v.SchoolID != target.SchoolID {
+		revision = 0
+	}
+	return Current{Key: target.Key, SchoolID: target.SchoolID, Value: value, Revision: revision, Source: source}, nil
+}
+
 // List returns current values. A school list includes only settings that are
 // applicable to that school scope, including inherited global values.
 func (s *Store) List(ctx context.Context, school string) ([]Current, error) {
 	if school != "" && !ValidSchool(school) {
 		return nil, ErrInvalid
 	}
-	out := make([]Current, 0)
+	descriptors := make([]Descriptor, 0)
 	for _, d := range s.Descriptors() {
 		if school != "" && d.Scope == Global {
 			continue
 		}
+		descriptors = append(descriptors, d)
+	}
+	if batchRepo, ok := s.repo.(BatchEffectiveRepository); ok && len(descriptors) > 0 {
+		keys := make([]string, len(descriptors))
+		for i, d := range descriptors {
+			keys[i] = d.Key
+		}
+		rows, err := batchRepo.EffectiveBatch(ctx, school, keys)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+		out := make([]Current, 0, len(descriptors))
+		for _, d := range descriptors {
+			target := Target{Key: d.Key, SchoolID: school}
+			if d.Scope == Global {
+				target.SchoolID = ""
+			}
+			persisted, found := rows[d.Key]
+			v, err := currentFromPersisted(target, d, persisted, found)
+			if err != nil {
+				return nil, err
+			}
+			s.cached.Seed(target, v)
+			v.Value = bytes.Clone(v.Value)
+			out = append(out, v)
+		}
+		return out, nil
+	}
+	out := make([]Current, 0, len(descriptors))
+	for _, d := range descriptors {
 		v, err := s.Read(ctx, d.Key, school)
 		if err != nil {
 			return nil, err

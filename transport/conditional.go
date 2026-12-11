@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +9,32 @@ import (
 	"slices"
 	"strings"
 )
+
+type etagTransformerKey struct{}
+
+// ETagTransformer derives a boundary-specific conditional ETag (for example,
+// publicids HMAC-bound tags) from an upstream ETag before If-None-Match
+// validation and response header emission.
+type ETagTransformer func(upstreamTag string) string
+
+// WithETagTransformer attaches fn to ctx so RespondConditionalJSON,
+// RespondConditionalRevision, and RespondConditionalBytes compare and emit
+// boundary-transformed ETags directly without downstream buffering.
+func WithETagTransformer(ctx context.Context, fn ETagTransformer) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	if outer, ok := ctx.Value(etagTransformerKey{}).(ETagTransformer); ok && outer != nil {
+		inner := fn
+		fn = func(tag string) string {
+			if next := inner(tag); next != "" {
+				tag = next
+			}
+			return outer(tag)
+		}
+	}
+	return context.WithValue(ctx, etagTransformerKey{}, fn)
+}
 
 type ConditionalOptions struct {
 	// ScopeVary identifies the resource and any authorization or representation
@@ -38,14 +65,30 @@ func EncodeJSONPayload(etagRevision string, body any) (EncodedPayload, error) {
 	return EncodedPayload{ETagRevision: etagRevision, RawJSON: raw}, nil
 }
 
+// FormatConditionalETag formats a strong v1 conditional ETag from scopeVary and etagRevision.
+func FormatConditionalETag(scopeVary, etagRevision string) string {
+	return formatConditionalETag(scopeVary, etagRevision)
+}
+
 func formatConditionalETag(scopeVary, etagRevision string) string {
 	encode := base64.RawURLEncoding.EncodeToString
 	scope := sha256.Sum256([]byte(scopeVary))
 	return `"v1:` + encode(scope[:]) + ":" + encode([]byte(etagRevision)) + `"`
 }
 
-func writeConditionalHeaders(w http.ResponseWriter, scopeVary, etagRevision string, public bool) string {
+func formatConditionalETagForRequest(r *http.Request, scopeVary, etagRevision string) string {
 	tag := formatConditionalETag(scopeVary, etagRevision)
+	if r != nil {
+		if fn, ok := r.Context().Value(etagTransformerKey{}).(ETagTransformer); ok && fn != nil {
+			if transformed := fn(tag); transformed != "" {
+				tag = transformed
+			}
+		}
+	}
+	return tag
+}
+
+func writeConditionalHeadersForTag(w http.ResponseWriter, tag string, public bool) string {
 	cacheControl := "public, no-cache"
 	if !public {
 		cacheControl = "private, no-cache"
@@ -54,6 +97,11 @@ func writeConditionalHeaders(w http.ResponseWriter, scopeVary, etagRevision stri
 	w.Header().Set("Cache-Control", cacheControl)
 	w.Header().Set("ETag", tag)
 	return tag
+}
+
+// MatchesIfNoneMatch reports whether any If-None-Match header line on r matches tag per RFC 9110 §13.1.2.
+func MatchesIfNoneMatch(r *http.Request, tag string) bool {
+	return matchedConditionalRequest(r, tag)
 }
 
 func matchedConditionalRequest(r *http.Request, tag string) bool {
@@ -92,7 +140,8 @@ func RespondConditionalBytes(w http.ResponseWriter, r *http.Request, scopeVary s
 		WriteProblem(w, r, ProblemDetails{Status: 500, Code: "internal_error"})
 		return
 	}
-	tag := writeConditionalHeaders(w, scopeVary, payload.ETagRevision, public)
+	tag := formatConditionalETagForRequest(r, scopeVary, payload.ETagRevision)
+	writeConditionalHeadersForTag(w, tag, public)
 	if matchedConditionalRequest(r, tag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -111,9 +160,9 @@ func RespondConditionalJSON(w http.ResponseWriter, r *http.Request, o Conditiona
 		WriteProblem(w, r, ProblemDetails{Status: 500, Code: "internal_error"})
 		return
 	}
-	tag := formatConditionalETag(o.ScopeVary, o.ETagRevision)
+	tag := formatConditionalETagForRequest(r, o.ScopeVary, o.ETagRevision)
 	if matchedConditionalRequest(r, tag) {
-		writeConditionalHeaders(w, o.ScopeVary, o.ETagRevision, o.Public)
+		writeConditionalHeadersForTag(w, tag, o.Public)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -130,7 +179,7 @@ func RespondConditionalJSON(w http.ResponseWriter, r *http.Request, o Conditiona
 		WriteProblem(w, r, ProblemDetails{Status: 500, Code: "internal_error"})
 		return
 	}
-	writeConditionalHeaders(w, o.ScopeVary, o.ETagRevision, o.Public)
+	writeConditionalHeadersForTag(w, tag, o.Public)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
