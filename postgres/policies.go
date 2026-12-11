@@ -31,6 +31,27 @@ func (r PolicyRepository) Effective(ctx context.Context, target policy.Target) (
 	return (policyReader{db.New(r.Pool)}).Effective(ctx, target)
 }
 
+func (r PolicyRepository) EffectiveBatch(ctx context.Context, school string, keys []string) (map[string]policy.Persisted, error) {
+	if len(keys) == 0 {
+		return map[string]policy.Persisted{}, nil
+	}
+	rows, err := db.New(r.Pool).PolicyEffectiveBatch(ctx, db.PolicyEffectiveBatchParams{
+		PolicyKeys: keys,
+		SchoolID:   school,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]policy.Persisted, len(rows))
+	for _, row := range rows {
+		out[row.PolicyKey] = policy.Persisted{
+			Target:   policy.Target{Key: row.PolicyKey, SchoolID: row.SchoolID},
+			Revision: policy.Revision{Revision: row.Revision, Value: row.ValueJson},
+		}
+	}
+	return out, nil
+}
+
 func (r PolicyRepository) History(ctx context.Context, t policy.Target, before int64, limit int) ([]policy.Revision, error) {
 	rows, err := db.New(r.Pool).PolicyHistory(ctx, db.PolicyHistoryParams{
 		PolicyKey: t.Key, SchoolID: t.SchoolID, BeforeRevision: before, PageSize: int32(limit),

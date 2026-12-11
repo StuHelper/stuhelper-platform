@@ -37,6 +37,51 @@ func (q *Queries) PolicyEffective(ctx context.Context, arg PolicyEffectiveParams
 	return i, err
 }
 
+const policyEffectiveBatch = `-- name: PolicyEffectiveBatch :many
+SELECT DISTINCT ON (policy_key) policy_key, school_id, revision, value_json
+FROM platform.system_policies
+WHERE policy_key = ANY($1::text[])
+  AND (school_id = $2 OR school_id = '')
+ORDER BY policy_key, (school_id = $2) DESC
+`
+
+type PolicyEffectiveBatchParams struct {
+	PolicyKeys []string
+	SchoolID   string
+}
+
+type PolicyEffectiveBatchRow struct {
+	PolicyKey string
+	SchoolID  string
+	Revision  int64
+	ValueJson []byte
+}
+
+func (q *Queries) PolicyEffectiveBatch(ctx context.Context, arg PolicyEffectiveBatchParams) ([]PolicyEffectiveBatchRow, error) {
+	rows, err := q.db.Query(ctx, policyEffectiveBatch, arg.PolicyKeys, arg.SchoolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PolicyEffectiveBatchRow{}
+	for rows.Next() {
+		var i PolicyEffectiveBatchRow
+		if err := rows.Scan(
+			&i.PolicyKey,
+			&i.SchoolID,
+			&i.Revision,
+			&i.ValueJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const policyHistory = `-- name: PolicyHistory :many
 SELECT revision, value_json, previous_value, updated_by, reason, updated_at
 FROM platform.system_policy_revisions

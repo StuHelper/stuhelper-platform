@@ -5,6 +5,13 @@ WHERE policy_key = sqlc.arg(policy_key) AND (school_id = sqlc.arg(school_id) OR 
 ORDER BY (school_id = sqlc.arg(school_id)) DESC
 LIMIT 1;
 
+-- name: PolicyEffectiveBatch :many
+SELECT DISTINCT ON (policy_key) policy_key, school_id, revision, value_json
+FROM platform.system_policies
+WHERE policy_key = ANY(sqlc.arg(policy_keys)::text[])
+  AND (school_id = sqlc.arg(school_id) OR school_id = '')
+ORDER BY policy_key, (school_id = sqlc.arg(school_id)) DESC;
+
 -- name: PolicyHistory :many
 SELECT revision, value_json, previous_value, updated_by, reason, updated_at
 FROM platform.system_policy_revisions

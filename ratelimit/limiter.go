@@ -68,6 +68,13 @@ func (l *Limiter[K]) AllowAt(now time.Time, key K) bool {
 		ok = false
 	}
 	if !ok {
+		for reclaimed := 0; l.buckets.Len() >= l.maxEntries && reclaimed < 32; reclaimed++ {
+			_, oldest, hasOldest := l.buckets.GetOldest()
+			if !hasOldest || now.Before(oldest.until) {
+				break
+			}
+			l.buckets.RemoveOldest()
+		}
 		if l.buckets.Len() >= l.maxEntries {
 			return false
 		}
