@@ -43,19 +43,6 @@ func (c *ReadThroughCache[K, V]) SetOnStore(fn func(K, V)) {
 	c.onStore = fn
 }
 
-// Seed populates key when no load is currently in flight for it.
-func (c *ReadThroughCache[K, V]) Seed(key K, value V) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, loading := c.loads[key]; loading {
-		return
-	}
-	c.entries.Add(key, entry[V]{value, c.now().Add(c.ttl)})
-	if c.onStore != nil {
-		c.onStore(key, value)
-	}
-}
-
 // New constructs a cache with positive capacity and TTL. The optional clock
 // applies to both expiry and cache hits.
 func New[K comparable, V any](maxEntries int, ttl time.Duration, clock ...func() time.Time) *ReadThroughCache[K, V] {

@@ -221,7 +221,6 @@ func (s *Store) List(ctx context.Context, school string) ([]Current, error) {
 			if err != nil {
 				return nil, err
 			}
-			s.cached.Seed(target, v)
 			v.Value = bytes.Clone(v.Value)
 			out = append(out, v)
 		}
