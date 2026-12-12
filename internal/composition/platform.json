@@ -50,6 +50,7 @@
         "postgres/policies_test.go#TestPolicyTransactionsConcurrencyAndNotify",
         "policy/httpapi/handler_test.go#TestPolicyRoutesDependencyAndAuthFailures",
         "policy/httpapi/handler_test.go#TestPolicyRoutesQueryAndWriteInputValidation",
+        "policy/batch_test.go#TestLateBatchCannotRestoreInvalidatedPolicy",
         "policy/registry_test.go#TestDescriptorValidationAndImmutableRegistry",
         "policy/registry_test.go#TestReadFallbackRequiresExplicitOptIn"
       ],
